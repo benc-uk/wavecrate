@@ -97,12 +97,13 @@ struct WaveformData::Impl final : juce::AsyncUpdater
         cancelPendingUpdate();
     }
 
-    void loadFile(const juce::File& file)
+    void loadFile(const juce::File& file, std::shared_ptr<const juce::File> lease)
     {
         {
             const std::lock_guard lock(mutex);
             ++selection;
             requestedFile = file;
+            requestedLease = std::move(lease);
             snapshot = {};
             snapshot.file = file;
             snapshot.state = file == juce::File() ? State::empty : State::loading;
@@ -129,6 +130,7 @@ private:
     struct Request
     {
         juce::File file;
+        std::shared_ptr<const juce::File> lease;
         std::uint64_t selection = 0;
     };
 
@@ -274,7 +276,7 @@ private:
                 if (shuttingDown)
                     return;
 
-                request = { requestedFile, selection.load() };
+                request = { requestedFile, requestedLease, selection.load() };
             }
 
             processedSelection = request.selection;
@@ -323,6 +325,7 @@ private:
     std::condition_variable changed;
     Snapshot snapshot;
     juce::File requestedFile;
+    std::shared_ptr<const juce::File> requestedLease;
     std::atomic<std::uint64_t> selection { 0 };
     bool shuttingDown = false;
     bool workerAvailable = true;
@@ -332,6 +335,9 @@ private:
 
 WaveformData::WaveformData() : impl(std::make_unique<Impl>(*this)) {}
 WaveformData::~WaveformData() = default;
-void WaveformData::loadFile(const juce::File& file) { impl->loadFile(file); }
+void WaveformData::loadFile(const juce::File& file, std::shared_ptr<const juce::File> lease)
+{
+    impl->loadFile(file, std::move(lease));
+}
 WaveformData::Snapshot WaveformData::getSnapshot() const { return impl->getSnapshot(); }
 }

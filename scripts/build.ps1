@@ -2,6 +2,7 @@
 param(
     [ValidateSet('Debug', 'Release')]
     [string]$Configuration = 'Debug',
+    [switch]$Clean,
     [Parameter(DontShow)]
     [switch]$DeveloperEnvironment
 )
@@ -45,8 +46,9 @@ if (($missing.Count -gt 0 -or $wrongArchitecture) -and -not $DeveloperEnvironmen
                 }
 
                 # Keep toolchain changes in a child process, not the caller's PATH.
-                $command = 'set "PATH={0};%PATH%" && call "{1}" -no_logo -arch=x64 -host_arch=x64 && "{2}" -NoProfile -File "{3}" -Configuration {4} -DeveloperEnvironment' -f `
-                    $installerDirectory, $developerCommand, $powerShell, $PSCommandPath, $Configuration
+                $cleanArgument = if ($Clean) { ' -Clean' } else { '' }
+                $command = 'set "PATH={0};%PATH%" && call "{1}" -no_logo -arch=x64 -host_arch=x64 && "{2}" -NoProfile -File "{3}" -Configuration {4} -DeveloperEnvironment{5}' -f `
+                    $installerDirectory, $developerCommand, $powerShell, $PSCommandPath, $Configuration, $cleanArgument
                 Write-Host "Using installed x64 Build Tools: $installation"
                 & $env:ComSpec /d /s /c $command
                 if ($LASTEXITCODE -ne 0)
@@ -75,6 +77,25 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 Push-Location -LiteralPath $projectRoot
 try
 {
+    if ($Clean)
+    {
+        $buildFile = Join-Path $projectRoot "out\build\$preset\build.ninja"
+        if (-not (Test-Path -LiteralPath $buildFile -PathType Leaf))
+        {
+            Write-Host "Nothing to clean: $preset has not been configured."
+            return
+        }
+
+        & cmake --build --preset $preset --target clean
+        if ($LASTEXITCODE -ne 0)
+        {
+            throw "CMake clean failed with exit code $LASTEXITCODE."
+        }
+
+        Write-Host "Cleaned: $preset"
+        return
+    }
+
     & cmake --preset $preset
     if ($LASTEXITCODE -ne 0)
     {

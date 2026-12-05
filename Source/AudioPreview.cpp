@@ -459,6 +459,7 @@ private:
 
 struct PreparedPreview
 {
+    std::shared_ptr<const juce::File> lease;
     std::uint64_t selection = 0;
     juce::int64 fileSizeBytes = -1;
     unsigned int sourceBitDepth = 0;
@@ -626,7 +627,7 @@ struct AudioPreview::Impl final : juce::AudioIODeviceCallback, juce::AsyncUpdate
         triggerAsyncUpdate();
     }
 
-    void loadFile(const juce::File& file)
+    void loadFile(const juce::File& file, std::shared_ptr<const juce::File> lease)
     {
         {
             const std::lock_guard lock(mutex);
@@ -634,6 +635,7 @@ struct AudioPreview::Impl final : juce::AudioIODeviceCallback, juce::AsyncUpdate
             ++selection;
             ++revision;
             requestedFile = file;
+            requestedLease = std::move(lease);
             requestedPlay = false;
             requestedFrame = 0;
             totalFrames = 0;
@@ -870,6 +872,7 @@ private:
     struct Request
     {
         juce::File file;
+        std::shared_ptr<const juce::File> lease;
         std::uint64_t selection = 0;
         std::uint64_t revision = 0;
         double sampleRate = defaultOutputRate;
@@ -894,6 +897,7 @@ private:
         }
 
         auto prepared = std::make_unique<PreparedPreview>();
+        prepared->lease = request.lease;
         prepared->selection = request.selection;
         auto decoded = createValidatedWavReader(request.file, selection, request.selection,
                                                 prepared->readFailed, error, &prepared->fileSizeBytes);
@@ -1014,7 +1018,7 @@ private:
                 if (shuttingDown)
                     break;
 
-                request = { requestedFile, selection.load(), revision.load(),
+                request = { requestedFile, requestedLease, selection.load(), revision.load(),
                             outputRate, requestedPlay, snapshot.audioAvailable, requestedFrame, restartAtEnd,
                             requestedRegion };
             }
@@ -1245,6 +1249,7 @@ private:
     std::condition_variable changed;
     Snapshot snapshot;
     juce::File requestedFile;
+    std::shared_ptr<const juce::File> requestedLease;
     std::atomic<std::uint64_t> selection { 0 };
     std::atomic<std::uint64_t> revision { 0 };
     double outputRate = defaultOutputRate;
@@ -1267,7 +1272,10 @@ private:
 AudioPreview::AudioPreview() : impl(std::make_unique<Impl>(*this)) {}
 AudioPreview::~AudioPreview() = default;
 void AudioPreview::initialiseAudio() { impl->initialiseAudio(); }
-void AudioPreview::loadFile(const juce::File& file) { impl->loadFile(file); }
+void AudioPreview::loadFile(const juce::File& file, std::shared_ptr<const juce::File> lease)
+{
+    impl->loadFile(file, std::move(lease));
+}
 void AudioPreview::play() { impl->play(); }
 void AudioPreview::stop() { impl->stop(); }
 void AudioPreview::seekToFrame(juce::int64 frame) { impl->seekToFrame(frame); }

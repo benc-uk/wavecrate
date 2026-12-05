@@ -26,7 +26,7 @@ users to import or extract whole libraries.
 | M2.1 | Waveform navigation | Done | M2 | Zoom, pan and click-to-seek within the selected sample |
 | M2.2 | Region selection and audition | Done | M2.1 | Select and adjust a frame-accurate region; play/loop the selection; provide an explicit whole-sample loop toggle |
 | M3 | File management | Withdrawn | M1.1 | Removed after implementation; not scheduled |
-| M4 | ZIP libraries and preview cache | Planned | M2 | Browse ZIP entries as folders without whole-pack extraction; preview via per-entry temporary files; bounded cache and safe invalidation |
+| M4 | ZIP libraries and preview cache | Done | M2 | Browse ZIP entries as folders without whole-pack extraction; preview via per-entry temporary files; bounded cache and safe invalidation |
 | M5 | Scale, recovery and distribution | Planned | M4 | Representative large-folder checks, device/drive-loss recovery and a clean-machine release check |
 | E1 | Sample editing (deferred epic) | Planned | M2.2 | Whole-sample and selected-region manipulation, precision editing tools and safe save/export; implement later |
 | E2 | Catalogue and curation (deferred epic) | Planned | M1.1 | Persistent catalogue, indexing and search; tags, favourites, ratings, notes, collections and saved regions; implement later |
@@ -43,7 +43,7 @@ sample lists are the only way to find samples.
 | Item | Status |
 | --- | --- |
 | C++20 GUI application, no plug-in targets | Done: Debug and Release builds passed |
-| Pinned JUCE dependency, CMake debug/release presets and static runtime setting | Done: both presets built; Release imports only Windows system DLLs |
+| Pinned JUCE dependency, CMake debug/release presets, Makefile shortcuts and static runtime setting | Done: both presets built; Release imports only Windows system DLLs |
 | Native title bar, resize support and simple empty-state UI | Done: window observed and exercised |
 | README, agent guidance and this feature plan | Done |
 | Available compiler, Windows SDK, CMake and Ninja | Done: user installation completed; x64 tools verified |
@@ -178,7 +178,8 @@ read-ahead. A waveform badge and the position text show the loop mode.
 The incremental Debug build, the hardware-independent test suite with new
 region/loop transport and selection cases, and an app launch/close smoke check
 passed. Looped playback through an audio device has not been listened to or
-measured; no Release build or full UI suite was run.
+measured. Release compilation was subsequently verified at the user's request.
+No full UI suite was run.
 
 The original scope follows. Add a selection overlay with adjustable start/end boundaries, stored as 64-bit
 audio-frame positions with an exclusive end. Support playing and looping only
@@ -198,6 +199,27 @@ AGENTS.md rather than running the whole chain or a full UI validation suite.
 Copy, move and rename with an operation history was implemented and then removed
 because the controls did not fit the browser. WaveCrate does not change files.
 Revisit file organisation only when explicitly requested, with a new design.
+
+## M4: ZIP libraries and preview cache
+
+ZIP packs appear alongside real folders. Directory reads and selected-entry
+extraction run off the UI and audio threads. The read-only libzip source
+resolves an entry by archive revision and entry index, not a display name.
+Playback and waveform generation share one generated cache file, with leases
+to protect active readers. Selection is silent; pending playback follows the
+same Play, Stop and selection-change rules as local WAVs.
+
+The initial session budget is 512 MiB, 128 files and 256 MiB per entry. There
+is no whole-pack extraction, persistent cache, direct-open command or catalogue.
+The Debug build, hardware-independent checks and application launch/close passed.
+M4 has not been checked on a clean machine or through a physical audio device.
+
+The browser remembers the opened library root and last selected directory or ZIP
+subfolder in per-user settings. Startup expands the branch to that location
+without selecting audio. The location selector follows the selected folder,
+showing its ancestors before the other drives. Missing or
+unreadable locations, including a removed ZIP subfolder, fall back directly to
+Windows home. This is navigation state, not a catalogue or persistent audio cache.
 
 ## E1: sample editing (deferred epic)
 
@@ -283,9 +305,9 @@ is required for this iteration.
 | Curation | Bulk tags, ratings, favourites, notes and collections without copying files | Planned (deferred E2) |
 | File operations | Copy/move/rename (M3) removed; not scheduled | Withdrawn |
 | Duplicate review | Exact-file hashes on demand, then optional deeper comparison; no automatic deletion | Planned (deferred E2) |
-| ZIP browsing | Show ZIPs as browsable folders in the tree (M4); catalogue entries with an archive badge in E2 | Planned |
-| ZIP preview | Extract selected WAV to an app-owned temporary directory, then use ordinary playback and waveform code | Planned |
-| Cache management | Generated filenames, size budget, eviction, in-use protection, cancellation and archive-change invalidation | Planned |
+| ZIP browsing | Show ZIPs as browsable folders in the tree; catalogue entries remain deferred to E2 | Implemented |
+| ZIP preview | Extract selected WAV to an app-owned temporary directory, then use ordinary playback and waveform code | Implemented |
+| Cache management | Generated filenames, size budget, eviction, in-use protection, cancellation and archive-change invalidation | Implemented |
 | Recovery | Device and drive-loss handling in M5; offline state, relinking, catalogue backups and curation export in E2 | Planned |
 | Distribution | Static native dependencies where practical, dependency audit, licence notices and clean-machine checks | Planned |
 
@@ -324,7 +346,7 @@ user-confirmed metadata.
 
 - Set numerical targets for index throughput, search latency, preview latency and
   memory use after measuring a representative collection.
-- Choose the initial cache budget and how offline-library pinning should behave.
+- Revisit the M4 cache budget after measuring representative packs; offline-library pinning is deferred.
 - Review JUCE licensing and choose WaveCrate's distribution licence before shipping.
 - Decide whether tempo/key/loudness analysis is worthwhile after core browsing works.
 

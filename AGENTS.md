@@ -18,7 +18,7 @@ and ZIP sample packs. It is a standalone application, not a DAW or plug-in.
   looping and export remain separate milestones and must not be added unless requested.
 - E1 (sample editing) and E2 (catalogue, search, tags, collections and saved regions)
   are deferred epics. Do not implement them, or add catalogue groundwork, unless requested.
-- SQLite with FTS5 (E2) and libzip (M4) are planned, not current build dependencies.
+- M4 uses pinned static libzip and zlib. SQLite with FTS5 is deferred to E2.
 - Read README.md and PLAN.md before making changes. Keep their status accurate.
 
 ## Code and build
@@ -26,7 +26,8 @@ and ZIP sample packs. It is a standalone application, not a DAW or plug-in.
 - Put application source in Source. Keep build products and downloaded dependencies
   in out, which is ignored.
 - Code map: `MainComponent.cpp` wires the application and preview commands;
-  `SampleBrowser.*` owns folder and sample-list navigation; `AudioPreview.*`
+  `LibraryTree.*` owns folder and pack navigation; `SampleBrowser.*` owns sample rows;
+  `ZipSamples.*` lists archive entries and manages the session cache; `AudioPreview.*`
   streams playback; `ValidatedWavReader.h` validates and reads WAV data;
   `WaveformData.*` generates and caches overview peaks; `WaveformView.*` draws
   and handles waveform navigation and regions; `DesktopLayout.*` owns pane layout.

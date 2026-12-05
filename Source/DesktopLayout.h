@@ -11,7 +11,7 @@ namespace wavecrate
 class DesktopLayout final : public juce::Component
 {
 public:
-    DesktopLayout();
+    explicit DesktopLayout(const juce::File& settingsFile = {});
     ~DesktopLayout() override;
 
     SampleBrowser& getSamples();

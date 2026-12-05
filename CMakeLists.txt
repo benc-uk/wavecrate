@@ -22,8 +22,31 @@ FetchContent_Declare(juce
 )
 FetchContent_MakeAvailable(juce)
 
+set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(ZLIB_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(ZLIB
+    URL https://github.com/madler/zlib/archive/da607da739fa6047df13e66a2af6b8bec7c2a498.tar.gz
+    DOWNLOAD_EXTRACT_TIMESTAMP FALSE OVERRIDE_FIND_PACKAGE)
+FetchContent_MakeAvailable(ZLIB)
+if(NOT TARGET ZLIB::ZLIB)
+    add_library(ZLIB::ZLIB ALIAS zlibstatic)
+endif()
+
+foreach(option BUILD_SHARED_LIBS BUILD_TOOLS BUILD_REGRESS BUILD_OSSFUZZ BUILD_EXAMPLES
+               BUILD_DOC LIBZIP_DO_INSTALL ENABLE_COMMONCRYPTO ENABLE_GNUTLS ENABLE_MBEDTLS
+               ENABLE_OPENSSL ENABLE_WINDOWS_CRYPTO ENABLE_BZIP2 ENABLE_LZMA ENABLE_ZSTD)
+    set(${option} OFF CACHE BOOL "" FORCE)
+endforeach()
+FetchContent_Declare(libzip
+    URL https://github.com/nih-at/libzip/archive/8e037534ccd62f444abbe4ce265443ee74bbfeb3.tar.gz
+    DOWNLOAD_EXTRACT_TIMESTAMP FALSE)
+FetchContent_MakeAvailable(libzip)
+
 # Compile the JUCE modules once for the app and its hardware-independent tests.
 add_library(WaveCrateCore STATIC
+    Source/ZipSamples.cpp
+    Source/LibraryTree.cpp
     Source/AudioPreview.h
     Source/AudioPreview.cpp
     Source/SampleBrowser.h
@@ -54,6 +77,7 @@ target_compile_definitions(WaveCrateCore PUBLIC
 )
 
 target_link_libraries(WaveCrateCore PRIVATE
+    zip
     juce::juce_gui_basics
     juce::juce_audio_devices
     juce::juce_audio_formats
@@ -61,9 +85,13 @@ target_link_libraries(WaveCrateCore PRIVATE
     juce::juce_recommended_warning_flags
 )
 
+set(wavecrate_icon "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Icons/sample-crate.svg")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${wavecrate_icon}")
+
 juce_add_gui_app(WaveCrate
     PRODUCT_NAME "WaveCrate"
     COMPANY_NAME "WaveCrate"
+    ICON_BIG "${wavecrate_icon}"
     NEEDS_WEB_BROWSER FALSE
     NEEDS_CURL FALSE
 )
@@ -96,6 +124,7 @@ if(BUILD_TESTING)
         Tests/PreviewCommandsTests.cpp
         Tests/SampleBrowserTests.cpp
         Tests/FolderNavigationTests.cpp
+        Tests/ZipSamplesTests.cpp
         Tests/AudioPreviewTests.cpp
         Tests/WaveformDataTests.cpp
         Tests/WaveformNavigationTests.cpp

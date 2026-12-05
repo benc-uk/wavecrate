@@ -388,7 +388,7 @@ void WaveformView::setWaveform(const WaveformData::Snapshot& snapshot)
             impl->message = "Select a sample to view its waveform.";
             break;
         case WaveformData::State::loading:
-            impl->message = "Loading waveform...";
+            impl->message = snapshot.message.isNotEmpty() ? snapshot.message : "Loading waveform...";
             break;
         case WaveformData::State::ready:
             impl->message = impl->validSummary ? juce::String() : "Waveform unavailable.";

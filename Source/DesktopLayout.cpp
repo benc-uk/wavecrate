@@ -1,16 +1,23 @@
 #include "DesktopLayout.h"
+#include "BrowserSettings.h"
+#include "LibraryTree.h"
 #include "PreviewCommands.h"
 #include "SampleDetails.h"
 #include "WaveformView.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <utility>
+#include <vector>
 
 namespace wavecrate
 {
 namespace
 {
+constexpr auto folderLocationName = "Folder location";
+
 class DesktopLookAndFeel final : public juce::LookAndFeel_V4
 {
 public:
@@ -70,6 +77,13 @@ public:
         return juce::Font(juce::FontOptions(13.0f));
     }
 
+    void positionComboBoxText(juce::ComboBox& box, juce::Label& label) override
+    {
+        juce::LookAndFeel_V4::positionComboBoxText(box, label);
+        if (box.getName() == folderLocationName)
+            label.setMinimumHorizontalScale(1.0f);
+    }
+
     void drawButtonBackground(juce::Graphics& graphics, juce::Button& button,
                               const juce::Colour& background, bool over, bool down) override
     {
@@ -97,31 +111,12 @@ public:
             graphics.fillRect(0, height / 2, width, 1);
     }
 
-    void layoutFileBrowserComponent(juce::FileBrowserComponent& component,
-                                     juce::DirectoryContentsDisplayComponent* files,
-                                     juce::FilePreviewComponent*, juce::ComboBox* path,
-                                     juce::TextEditor* filename, juce::Button* up) override
-    {
-        auto bounds = component.getLocalBounds();
-        filename->setVisible(false);
-        up->setVisible(false);
-        path->setBounds(bounds.removeFromTop(26));
-        bounds.removeFromTop(6);
-        if (auto* fileComponent = dynamic_cast<juce::Component*>(files))
-            fileComponent->setBounds(bounds);
-    }
 };
 
-class FolderPane final : public juce::Component,
-                         private juce::ChangeListener,
-                         private juce::AsyncUpdater
+class FolderPane final : public juce::Component
 {
 public:
     FolderPane()
-        : browser(juce::FileBrowserComponent::openMode
-                  | juce::FileBrowserComponent::canSelectDirectories
-                  | juce::FileBrowserComponent::useTreeView,
-                  juce::File(), nullptr, nullptr)
     {
         heading.setText("Folders", juce::dontSendNotification);
         heading.setFont(juce::FontOptions(14.0f));
@@ -129,25 +124,68 @@ public:
         openButton.setTooltip("Choose a folder (Ctrl+O)");
         addAndMakeVisible(openButton);
         addAndMakeVisible(browser);
-        if (auto* tree = dynamic_cast<juce::FileTreeComponent*>(browser.getDisplayComponent()))
+        addAndMakeVisible(location);
+        location.setTextWhenNothingSelected("Opening folder...");
+        location.onChange = [this]
         {
-            tree->setItemHeight(24);
-            tree->setRootItemVisible(true);
-            tree->directoryContentsList.addChangeListener(this);
+            const int index = location.getSelectedItemIndex();
+            if (index < 0 || static_cast<std::size_t>(index) >= destinations.size())
+                return;
+            const auto target = destinations[static_cast<std::size_t>(index)];
+            if (!browser.selectAncestor(target))
+            {
+                if (target.archive)
+                    browser.setFolder(target.file.getParentDirectory(), target);
+                else
+                    browser.setFolder(target.file);
+            }
+        };
+    }
+
+    void showLocation(const LibraryFolder& selected)
+    {
+        if (!destinations.empty() && destinations.front() == selected && location.getSelectedItemIndex() == 0)
+            return;
+        destinations.clear();
+        location.clear(juce::dontSendNotification);
+        const auto add = [this](const LibraryFolder& folder)
+        {
+            auto text = folder.file.getFullPathName();
+            if (folder.prefix.isNotEmpty())
+                text += "\\" + folder.prefix.dropLastCharacters(1).replaceCharacter('/', '\\');
+            destinations.push_back(folder);
+            location.addItem(text, static_cast<int>(destinations.size()));
+        };
+        auto folder = selected;
+        while (folder.archive)
+        {
+            add(folder);
+            if (folder.prefix.isEmpty())
+                folder = { folder.file.getParentDirectory(), false, {} };
+            else
+            {
+                const auto child = folder.prefix.dropLastCharacters(1);
+                folder.prefix = child.substring(0, child.lastIndexOfChar('/') + 1);
+            }
         }
-        revealRoot();
-    }
-
-    ~FolderPane() override
-    {
-        cancelPendingUpdate();
-        browser.getDisplayComponent()->directoryContentsList.removeChangeListener(this);
-    }
-
-    void revealRoot()
-    {
-        rootPending = true;
-        triggerAsyncUpdate();
+        for (auto path = folder.file;; path = path.getParentDirectory())
+        {
+            add({ path, false, {} });
+            const auto parent = path.getParentDirectory();
+            if (parent == path || (path.getFullPathName().startsWith("\\\\")
+                && !std::filesystem::path(parent.getFullPathName().toWideCharPointer()).has_relative_path()))
+                break;
+        }
+        juce::Array<juce::File> drives;
+        juce::File::findFileSystemRoots(drives);
+        for (const auto& drive : drives)
+        {
+            const LibraryFolder driveRoot { drive, false, {} };
+            if (std::find(destinations.begin(), destinations.end(), driveRoot) == destinations.end())
+                add(driveRoot);
+        }
+        location.setSelectedId(1, juce::dontSendNotification);
+        location.setTooltip(location.getText());
     }
 
     void paint(juce::Graphics& graphics) override
@@ -167,37 +205,18 @@ public:
         header.removeFromRight(6);
         heading.setBounds(header);
         bounds.removeFromTop(6);
+        location.setBounds(bounds.removeFromTop(26));
+        bounds.removeFromTop(6);
         browser.setBounds(bounds);
     }
 
-    juce::FileBrowserComponent browser;
+    LibraryTree browser;
     juce::TextButton openButton { "Open..." };
 
 private:
-    void changeListenerCallback(juce::ChangeBroadcaster*) override
-    {
-        if (rootPending)
-            triggerAsyncUpdate();
-    }
-
-    void handleAsyncUpdate() override
-    {
-        auto* tree = dynamic_cast<juce::FileTreeComponent*>(browser.getDisplayComponent());
-        auto* root = tree != nullptr ? tree->getRootItem() : nullptr;
-
-        // JUCE recreates its root asynchronously, after browserRootChanged.
-        // Open only that root, not every directory discovered below it.
-        if (!rootPending || root == nullptr
-            || root->getUniqueName() != browser.getRoot().getFullPathName())
-            return;
-
-        rootPending = false;
-        root->setOpen(true);
-        root->setSelected(true, true);
-    }
-
     juce::Label heading;
-    bool rootPending = false;
+    std::vector<LibraryFolder> destinations;
+    juce::ComboBox location { folderLocationName };
 };
 
 class SampleWorkspace final : public juce::Component
@@ -345,12 +364,11 @@ juce::String formatPreciseTime(double seconds)
 }
 
 struct DesktopLayout::Impl final : juce::ToolbarItemFactory,
-                                   juce::FileBrowserListener,
                                    juce::DarkModeSettingListener
 {
     enum Item { play = 1, stop };
 
-    explicit Impl(DesktopLayout& component)
+    Impl(DesktopLayout& component, const juce::File& settingsFile)
         : owner(component), divider(&layout, 1, false)
     {
         owner.setLookAndFeel(&lookAndFeel);
@@ -387,16 +405,39 @@ struct DesktopLayout::Impl final : juce::ToolbarItemFactory,
                              217 + WaveformPane::metadataRowHeight);
         layout.setItemLayout(1, 5, 5, 5);
         layout.setItemLayout(2, 160, -1.0, -0.7);
-        workspace.folders.browser.addListener(this);
+        workspace.folders.browser.onFolder = [this](const LibraryFolder& folder, const ZipFolder* listing)
+        {
+            workspace.folders.showLocation(folder);
+            currentFolder = folder.archive ? folder.file.getParentDirectory() : folder.file;
+            if (settings && (!folder.archive || (listing && listing->error.isEmpty())))
+                settings->remember(workspace.folders.browser.getRootFolder(), folder);
+            if (folder.archive)
+                workspace.samples.openZipFolder(folder.file, listing);
+            else
+                workspace.samples.openFolder(folder.file);
+        };
+        const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
+        workspace.folders.browser.onRestoreFailed = [this, home](const juce::String& reason)
+        {
+            juce::Logger::writeToLog("Cannot restore the last folder. Opening Windows home. " + reason);
+            workspace.folders.browser.setFolder(home);
+        };
         juce::Desktop::getInstance().addDarkModeSettingListener(this);
         owner.sendLookAndFeelChange();
-        displayFolder(workspace.folders.browser.getRoot());
+        if (settingsFile != juce::File())
+            settings = std::make_unique<BrowserSettings>(settingsFile);
+        const auto saved = settings ? settings->lastLocation() : std::nullopt;
+        workspace.folders.showLocation(saved ? saved->selection : LibraryFolder { home, false, {} });
+        if (saved)
+            workspace.folders.browser.setFolder(saved->root, saved->selection);
+        else
+            workspace.folders.browser.setFolder(home);
     }
 
     ~Impl() override
     {
         juce::Desktop::getInstance().removeDarkModeSettingListener(this);
-        workspace.folders.browser.removeListener(this);
+        workspace.folders.browser.onFolder = {};
         owner.setLookAndFeel(nullptr);
     }
 
@@ -451,81 +492,6 @@ struct DesktopLayout::Impl final : juce::ToolbarItemFactory,
                 toolbar.getItemComponent(index)->setEnabled(enabled);
     }
 
-    void displayFolder(const juce::File& folder)
-    {
-        currentFolder = folder;
-        workspace.samples.openFolder(folder);
-    }
-
-    void navigateTo(const juce::File& folder)
-    {
-        const bool sameRoot = workspace.folders.browser.getRoot() == folder;
-        workspace.folders.browser.setRoot(folder);
-        if (sameRoot)
-        {
-            workspace.folders.revealRoot();
-            displayFolder(folder);
-        }
-    }
-
-    void selectionChanged() override
-    {
-        auto& browser = workspace.folders.browser;
-        const auto folder = browser.getDisplayComponent()->getSelectedFile(0);
-        if (folder == juce::File())
-            return;
-
-        if (folder == currentFolder)
-        {
-            if (pendingFolder != juce::File())
-            {
-                ++navigationRevision;
-                pendingFolder = {};
-            }
-            return;
-        }
-
-        if (pendingFolder != folder)
-        {
-            pendingFolder = folder;
-            ++navigationRevision;
-        }
-
-        const auto root = browser.getRoot();
-        const auto revision = navigationRevision;
-        const juce::Component::SafePointer<DesktopLayout> safe(&owner);
-        // Client callbacks may destroy the layout, so leave JUCE's tree callback first.
-        juce::MessageManager::callAsync([safe, root, folder, revision]
-        {
-            if (safe == nullptr)
-                return;
-            auto& implementation = *safe->impl;
-            auto& currentBrowser = implementation.workspace.folders.browser;
-            if (implementation.navigationRevision == revision
-                && currentBrowser.getRoot() == root
-                && currentBrowser.getDisplayComponent()->getSelectedFile(0) == folder
-                && implementation.currentFolder != folder)
-            {
-                implementation.pendingFolder = {};
-                implementation.displayFolder(folder);
-            }
-            else if (implementation.navigationRevision == revision)
-            {
-                implementation.pendingFolder = {};
-            }
-        });
-    }
-
-    void fileClicked(const juce::File&, const juce::MouseEvent&) override {}
-    void fileDoubleClicked(const juce::File&) override {}
-    void browserRootChanged(const juce::File& folder) override
-    {
-        ++navigationRevision;
-        pendingFolder = {};
-        workspace.folders.revealRoot();
-        displayFolder(folder);
-    }
-
     void darkModeSettingChanged() override
     {
         lookAndFeel.updateColours();
@@ -556,15 +522,14 @@ struct DesktopLayout::Impl final : juce::ToolbarItemFactory,
     juce::Label status;
     juce::Label shortcuts;
     juce::File currentFolder;
-    juce::File pendingFolder;
+    std::unique_ptr<BrowserSettings> settings;
     AudioPreview::Snapshot lastSnapshot;
-    std::uint64_t navigationRevision = 0;
     std::unique_ptr<juce::FileChooser> chooser;
 };
 
-DesktopLayout::DesktopLayout()
+DesktopLayout::DesktopLayout(const juce::File& settingsFile)
 {
-    impl = std::make_unique<Impl>(*this);
+    impl = std::make_unique<Impl>(*this, settingsFile);
 }
 DesktopLayout::~DesktopLayout() = default;
 SampleBrowser& DesktopLayout::getSamples() { return impl->workspace.samples; }
@@ -587,7 +552,7 @@ void DesktopLayout::showFolderChooser()
         const auto folder = chooser.getResult();
         safe->impl->workspace.folders.openButton.setEnabled(true);
         if (folder != juce::File())
-            safe->impl->navigateTo(folder);
+            safe->impl->workspace.folders.browser.setFolder(folder);
         juce::MessageManager::callAsync([safe]
         {
             if (safe != nullptr)

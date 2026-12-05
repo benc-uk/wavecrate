@@ -38,7 +38,7 @@ public:
     WaveformData();
     ~WaveformData();
 
-    void loadFile(const juce::File& file);
+    void loadFile(const juce::File& file, std::shared_ptr<const juce::File> lease = {});
     Snapshot getSnapshot() const;
 
     std::function<void()> onStateChanged;

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 64 64">
+    <title>WaveCrate: Sample crate</title>
+    <path d="M12 28V15l26-7 3 13 9-2 3 10z" fill="#174c52" stroke="#102e35" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M16 27V17l20-5 1 4-17 5v6z" fill="#8ce1cd"/>
+    <path d="M23 27v-5l23-7 4 12z" fill="#42aa99" stroke="#102e35" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M6 26h52l-4 28H10z" fill="#ffb348" stroke="#51361d" stroke-width="3.5" stroke-linejoin="round"/>
+    <path d="M17 41h8l4-8 5 15 5-10 3 3h6" fill="none" stroke="#49311d" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

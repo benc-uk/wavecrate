@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="960" height="660" viewBox="0 0 960 660" role="img" aria-labelledby="title desc">
+  <title id="title">WaveCrate: four Windows app icon concepts</title>
+  <desc id="desc">Sample crate, Transient, Pack tabs and Loop window. Each is shown large, then at 32 and 16 pixels on light and dark backgrounds.</desc>
+  <defs>
+    <symbol id="crate" viewBox="0 0 64 64">
+      <path d="M12 28V15l26-7 3 13 9-2 3 10z" fill="#174c52" stroke="#102e35" stroke-width="3" stroke-linejoin="round"/>
+      <path d="M16 27V17l20-5 1 4-17 5v6z" fill="#8ce1cd"/>
+      <path d="M23 27v-5l23-7 4 12z" fill="#42aa99" stroke="#102e35" stroke-width="3" stroke-linejoin="round"/>
+      <path d="M6 26h52l-4 28H10z" fill="#ffb348" stroke="#51361d" stroke-width="3.5" stroke-linejoin="round"/>
+      <path d="M17 41h8l4-8 5 15 5-10 3 3h6" fill="none" stroke="#49311d" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="transient" viewBox="0 0 64 64">
+      <rect x="4" y="4" width="56" height="56" rx="14" fill="#122d34" stroke="#478488" stroke-width="2"/>
+      <path d="M9 34h9l5-19 7 35 7-27 5 17 4-9 3 3h6" fill="none" stroke="#76f0ce" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="tabs" viewBox="0 0 64 64">
+      <path d="M7 9h20l5 5h12v29H7z" fill="#25448c" stroke="#172e5b" stroke-width="3" stroke-linejoin="round"/>
+      <path d="M14 18h21l5 5h12v28H14z" fill="#598eea" stroke="#172e5b" stroke-width="3" stroke-linejoin="round"/>
+      <path d="M21 28h20l5 5h12v23H21z" fill="#abd5ff" stroke="#172e5b" stroke-width="3.5" stroke-linejoin="round"/>
+      <path d="M30 40h18m-18 7h11" fill="none" stroke="#254477" stroke-width="4" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="loop" viewBox="0 0 64 64">
+      <path d="M19 12H8v40h11m26-40h11v40H45" fill="none" stroke="#35294d" stroke-width="9" stroke-linecap="square" stroke-linejoin="round"/>
+      <path d="M19 12H8v40h11m26-40h11v40H45" fill="none" stroke="#bc9afa" stroke-width="5" stroke-linecap="square" stroke-linejoin="round"/>
+      <path d="M26 20v24l18-12z" fill="#e6cdff" stroke="#443357" stroke-width="3.5" stroke-linejoin="round"/>
+    </symbol>
+    <g id="card">
+      <rect width="448" height="244" rx="14" fill="#fff" stroke="#d3dada"/>
+      <rect x="19" y="55" width="110" height="110" rx="12" fill="#eef2f1"/>
+      <rect x="19" y="184" width="410" height="46" rx="7" fill="#e9eeed"/>
+      <path d="M225 184h197a7 7 0 0 1 7 7v32a7 7 0 0 1-7 7H225z" fill="#202529"/>
+      <g font-family="Segoe UI, sans-serif" font-size="11">
+        <text x="33" y="211" fill="#485557">LIGHT</text>
+        <text x="240" y="211" fill="#d8e0df">DARK</text>
+      </g>
+    </g>
+  </defs>
+  <rect width="960" height="660" fill="#f2f5f4"/>
+  <g font-family="Segoe UI, sans-serif" fill="#182e32">
+    <text x="24" y="49" font-size="32" font-weight="650">WaveCrate</text>
+    <text x="25" y="78" font-size="17" fill="#496064">Four directions for a Windows sample browser. Small previews are 32 px and 16 px at 100%.</text>
+    <g transform="translate(24 102)">
+      <use xlink:href="#card"/>
+      <text x="20" y="35" font-size="21" font-weight="650">01   Sample crate</text>
+      <use xlink:href="#crate" x="26" y="62" width="96" height="96"/>
+      <text x="145" y="84" font-size="16" font-weight="650">A box of sounds</text>
+      <text x="145" y="112" font-size="14">Two sample dividers sit in an amber</text>
+      <text x="145" y="133" font-size="14">crate. A wave marks the front.</text>
+      <use xlink:href="#crate" x="109" y="191" width="32" height="32"/><use xlink:href="#crate" x="170" y="199" width="16" height="16"/>
+      <use xlink:href="#crate" x="314" y="191" width="32" height="32"/><use xlink:href="#crate" x="375" y="199" width="16" height="16"/>
+    </g>
+    <g transform="translate(488 102)">
+      <use xlink:href="#card"/>
+      <text x="20" y="35" font-size="21" font-weight="650">02   Transient</text>
+      <use xlink:href="#transient" x="26" y="62" width="96" height="96"/>
+      <text x="145" y="84" font-size="16" font-weight="650">The shape of a one-shot</text>
+      <text x="145" y="112" font-size="14">One mint stroke starts with a sharp</text>
+      <text x="145" y="133" font-size="14">attack, then settles back to silence.</text>
+      <use xlink:href="#transient" x="109" y="191" width="32" height="32"/><use xlink:href="#transient" x="170" y="199" width="16" height="16"/>
+      <use xlink:href="#transient" x="314" y="191" width="32" height="32"/><use xlink:href="#transient" x="375" y="199" width="16" height="16"/>
+    </g>
+    <g transform="translate(24 362)">
+      <use xlink:href="#card"/>
+      <text x="20" y="35" font-size="21" font-weight="650">03   Pack tabs</text>
+      <use xlink:href="#tabs" x="26" y="62" width="96" height="96"/>
+      <text x="145" y="84" font-size="16" font-weight="650">Browse the collection</text>
+      <text x="145" y="112" font-size="14">Three offset blue folders make a</text>
+      <text x="145" y="133" font-size="14">stepped silhouette, like pack dividers.</text>
+      <use xlink:href="#tabs" x="109" y="191" width="32" height="32"/><use xlink:href="#tabs" x="170" y="199" width="16" height="16"/>
+      <use xlink:href="#tabs" x="314" y="191" width="32" height="32"/><use xlink:href="#tabs" x="375" y="199" width="16" height="16"/>
+    </g>
+    <g transform="translate(488 362)">
+      <use xlink:href="#card"/>
+      <text x="20" y="35" font-size="21" font-weight="650">04   Loop window</text>
+      <use xlink:href="#loop" x="26" y="62" width="96" height="96"/>
+      <text x="145" y="84" font-size="16" font-weight="650">Audition a selected region</text>
+      <text x="145" y="112" font-size="14">Two violet end markers frame a play</text>
+      <text x="145" y="133" font-size="14">triangle: listen between these points.</text>
+      <use xlink:href="#loop" x="109" y="191" width="32" height="32"/><use xlink:href="#loop" x="170" y="199" width="16" height="16"/>
+      <use xlink:href="#loop" x="314" y="191" width="32" height="32"/><use xlink:href="#loop" x="375" y="199" width="16" height="16"/>
+    </g>
+    <text x="25" y="638" font-size="13" fill="#496064">Design concepts only. Shown without Windows shortcut badges or taskbar indicators.</text>
+  </g>
+</svg>

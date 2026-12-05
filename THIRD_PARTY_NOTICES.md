@@ -11,10 +11,16 @@
 - Retain upstream notices and review any notices for bundled third-party code
   when preparing a release. This file is not a replacement for those notices.
 
-## Planned dependencies
+## libzip and zlib
 
-SQLite and libzip are design choices in PLAN.md, not current dependencies.
-Record their exact versions, licences and notices when they are added.
+- [libzip 1.12.1](https://github.com/nih-at/libzip/tree/8e037534ccd62f444abbe4ce265443ee74bbfeb3),
+  BSD 3-Clause. See the pinned source's `LICENSE` for its copyright and redistribution terms.
+- [zlib 1.3.2](https://github.com/madler/zlib/tree/da607da739fa6047df13e66a2af6b8bec7c2a498),
+  zlib licence. See the pinned source's `LICENSE`.
+- CMake fetches both into the build directory and links the static libraries.
+  Keep the upstream notices with any binary distribution.
+
+SQLite remains planned for E2 and is not a build dependency.
 
 ## Project licence
 

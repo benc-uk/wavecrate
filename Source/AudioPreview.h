@@ -44,7 +44,7 @@ public:
     ~AudioPreview();
 
     void initialiseAudio();
-    void loadFile(const juce::File& file);
+    void loadFile(const juce::File& file, std::shared_ptr<const juce::File> lease = {});
     void play();
     void stop();
     void seekToFrame(juce::int64 frame);

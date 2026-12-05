@@ -164,7 +164,7 @@ public:
             expectEquals(browser.getStatusText(), juce::String("93 WAV files"));
 
             int selections = 0;
-            browser.onSelectionChanged = [&](const juce::File&) { ++selections; };
+            browser.onSelectionChanged = [&](const SampleSource&) { ++selections; };
             browser.selectRow(0);
             expect(waitForBrowser([&] { return model->getCellTooltip(92, 2).startsWith("-\n"); }));
             expectEquals(selections, 1, "Metadata updates must not change selection");
@@ -287,10 +287,10 @@ public:
 
             SampleBrowser browser;
             std::vector<juce::File> selections;
-            browser.onSelectionChanged = [this, &selections](const juce::File& file)
+            browser.onSelectionChanged = [this, &selections](const SampleSource& source)
             {
                 expect(juce::MessageManager::getInstance()->isThisTheMessageThread());
-                selections.push_back(file);
+                selections.push_back(source.local);
             };
 
             browser.openFolder(first);
@@ -392,7 +392,7 @@ public:
             {
                 expect(juce::MessageManager::getInstance()->isThisTheMessageThread());
             };
-            browser.onSelectionChanged = [&](const juce::File&) { checkThread(); ++selections; };
+            browser.onSelectionChanged = [&](const SampleSource&) { checkThread(); ++selections; };
             browser.onPlayRequested = [&] { checkThread(); ++plays; };
             browser.onTogglePlaybackRequested = [&] { checkThread(); ++toggles; };
             browser.onStopRequested = [&] { checkThread(); ++stops; };
@@ -450,7 +450,7 @@ public:
             browser->setSize(640, 240);
             browser->openFolder(fixture.root);
             expect(waitForBrowser([&] { return !browser->isLoading(); }));
-            browser->onSelectionChanged = [&](const juce::File&) { ++callbacks; };
+            browser->onSelectionChanged = [&](const SampleSource&) { ++callbacks; };
             browser->onTogglePlaybackRequested = [&] { ++callbacks; };
             auto* list = sampleList(*browser);
             expect(list != nullptr);
@@ -469,7 +469,7 @@ public:
             browser->setSize(640, 240);
             browser->openFolder(fixture.root);
             expect(waitForBrowser([&] { return !browser->isLoading(); }));
-            browser->onSelectionChanged = [&](const juce::File&) { browser.reset(); };
+            browser->onSelectionChanged = [&](const SampleSource&) { browser.reset(); };
             list = sampleList(*browser);
             expect(list != nullptr);
 

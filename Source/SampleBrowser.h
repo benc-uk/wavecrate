@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ZipSamples.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <cstdint>
@@ -15,8 +16,11 @@ public:
     ~SampleBrowser() override;
 
     void openFolder(const juce::File& folder);
+    void openZipFolder(const juce::File& file, const ZipFolder* listing);
+    void setArchiveMetadata(const ZipEntry& entry, double duration, double rate, unsigned int channels, unsigned int bits);
     juce::File getCurrentFolder() const;
     juce::File getSelectedFile() const;
+    bool isSelected(const ZipEntry& entry) const;
     int getNumFiles() const;
     // Folder discovery only; header metadata continues to arrive in the background.
     bool isLoading() const;
@@ -28,7 +32,7 @@ public:
     void resized() override;
     void lookAndFeelChanged() override;
 
-    std::function<void(const juce::File&)> onSelectionChanged;
+    std::function<void(const SampleSource&)> onSelectionChanged;
     std::function<void()> onPlayRequested;
     std::function<void()> onTogglePlaybackRequested;
     std::function<void()> onStopRequested;

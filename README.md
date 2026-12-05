@@ -3,12 +3,14 @@
 A native Windows sample browser for large WAV collections and ZIP sample packs.
 Browse, preview and curate samples without importing the whole collection.
 
-**Current scope:** navigate local folders, preview WAV files, zoom, pan or seek
-within their waveform overviews, and select or loop a region. Editing and export are deferred. There is no persistent catalogue
-or ZIP handling yet.
+The Windows app uses the [Sample crate icon](Assets/Icons/sample-crate.svg).
+The [original four icon designs](Assets/Icons/concepts.svg) are kept for reference.
 
-**Current status:** M1, M1.1, M2, M2.1 and M2.2 are implemented. M3 (file management) was withdrawn. Functionality
-has been checked in Debug. The Release build was last verified at M2.1.
+**Current scope:** navigate local folders and ZIP sample packs, preview WAV files, zoom, pan or seek
+within their waveform overviews, and select or loop a region. Editing, export and a persistent catalogue are deferred.
+
+**Current status:** M1, M1.1, M2, M2.1, M2.2 and M4 are implemented. M3 (file management) was withdrawn.
+Release compilation was last verified for M2.2.
 Clean-machine compatibility remains a release task.
 
 ## Stack
@@ -17,9 +19,9 @@ Clean-machine compatibility remains a release task.
 | --- | --- | --- |
 | Language | C++20 | Built |
 | Desktop UI | JUCE 9.0.5, pinned to a source commit | Folder controls, sample transport and resizable panes |
-| Build | CMake presets, Ninja and MSVC | Debug built; Release last built at M2.1 |
+| Build | CMake presets, Ninja and MSVC | Debug and Release built |
 | Catalogue/search | SQLite with FTS5 | Planned (deferred epic E2) |
-| ZIP access | libzip and a per-entry temporary cache | Planned |
+| ZIP access | Statically linked libzip and zlib | Read-only ZIP folders and session preview cache |
 | Audio | JUCE audio formats, devices and a preview transport | Streamed WAV preview implemented |
 | Waveform | Background min/max peak generation and a bounded overview cache | Mono/stereo overview, zoom, pan, seeking and region selection implemented |
 
@@ -29,12 +31,41 @@ It does not use .NET, Electron or WebView2.
 ## Using the browser
 
 Use **Open...** beside the Folders heading (Ctrl+O) to choose a folder, or navigate
-using the tree and its location selector. Select a parent folder in the tree to
-return to it. Selecting a folder updates the sample list on the right.
+using the tree and its location selector. The selector lists the current folder,
+its parents (including folders inside a ZIP), then other drives. Choose a parent
+in the selector or tree to return to it. Selecting a folder updates the sample list on the right.
 The opened folder shows its immediate subfolders automatically; expand a branch
 to discover deeper folders on demand, or collapse it to keep the tree compact.
 The sample list includes .wav and .WAV files directly inside that folder, sorted
 by filename; it does not recursively collect samples from subfolders.
+
+On launch, WaveCrate reopens the same library root and expands the path to the
+last folder you selected, including the exact subfolder inside a ZIP. Parents
+and neighbouring folders remain available in the tree. Long paths in the folder
+selector are shortened on screen rather than squeezed to fit. On first use, or
+if the saved location cannot be opened, WaveCrate starts in your Windows home folder. No sample is selected or
+played automatically. The location is stored in `%APPDATA%\WaveCrate\settings.xml`;
+delete that file while WaveCrate is closed to reset it.
+
+### Browsing a ZIP pack
+
+Open the **folder containing the ZIP**, then expand the pack in the tree. A
+zipper icon distinguishes packs from normal folders. Select a folder inside the
+pack to see its WAVs. Browsing reads the ZIP directory, not the audio. The Size
+column shows the uncompressed file length; audio details appear after selection.
+
+Selecting a WAV prepares only that entry. Enter, double-click or Play during
+preparation requests playback when ready; Escape cancels playback, and changing
+selection discards the old request. Seeking, waveform regions and looping work
+as for local files. Stored and Deflate entries are supported, not password-protected
+entries or nested archives. If the archive changes, reopen the containing folder.
+
+The session cache keeps up to 512 MiB or 128 temporary WAVs, at most 256 MiB per
+entry. It evicts the least recently used files that no reader needs and removes
+its files on normal exit. Packs with more than 65,536 entries are not browsed.
+WaveCrate never writes to the ZIP or extracts a whole pack.
+
+### WAV details and preview controls
 
 The file view shows duration, file size, channel count, sample rate and audio
 bitrate. WAV details load in the background without decoding the recording.
@@ -274,6 +305,34 @@ For a release build:
 & .\out\build\windows-release\WaveCrate_artefacts\Release\WaveCrate.exe
 ```
 
+### Makefile shortcuts
+
+The root Makefile wraps the same build helper. Debug is the default target.
+From the **x64 Native Tools Command Prompt**, run:
+
+```bat
+nmake debug
+nmake release
+nmake clean
+nmake clean-debug
+nmake clean-release
+```
+
+Microsoft NMake is included with the MSVC build tools. In an ordinary PowerShell
+window, invoke it using `&` followed by the quoted full path to `nmake.exe` and
+the target. No GNU Make installation is required. If GNU Make is already on PATH,
+use `make debug`, `make release` or the same clean targets.
+
+`clean` removes generated build outputs for both configurations. It keeps the
+CMake configuration and downloaded JUCE source, and skips configurations that
+have not been built. Close WaveCrate before cleaning its configuration.
+The helper also supports cleaning directly:
+
+```powershell
+.\scripts\build.ps1 -Clean
+.\scripts\build.ps1 -Configuration Release -Clean
+```
+
 To run CMake directly, use the **x64 Native Tools Command Prompt** so the compiler
 and SDK are in that shell's environment:
 
@@ -362,6 +421,7 @@ wavecrate\
   AGENTS.md
   CMakeLists.txt
   CMakePresets.json
+  Makefile
   PLAN.md
   README.md
   THIRD_PARTY_NOTICES.md

@@ -1,21 +1,16 @@
 #include "MainComponent.h"
+#include "BrowserSettings.h"
 #include "PreviewCommands.h"
 
 namespace wavecrate
 {
-MainComponent::MainComponent()
+MainComponent::MainComponent() : desktop(BrowserSettings::defaultFile())
 {
     setName("WaveCrate sample browser");
     setOpaque(true);
     addAndMakeVisible(desktop);
     auto& browser = desktop.getSamples();
-    browser.onSelectionChanged = [this](const juce::File& file)
-    {
-        audioPreview.loadFile(file);
-        waveformData.loadFile(file);
-        desktop.updateWaveform(waveformData.getSnapshot());
-        updatePreview();
-    };
+    browser.onSelectionChanged = [this](const SampleSource& source) { selectSource(source); };
     browser.onPlayRequested = [this] { playSelection(); };
     browser.onTogglePlaybackRequested = [this] { togglePlayback(); };
     browser.onStopRequested = [this] { stopPlayback(); };
@@ -41,7 +36,7 @@ MainComponent::MainComponent()
     audioPreview.onStateChanged = [this] { updatePreview(); };
     waveformData.onStateChanged = [this]
     {
-        desktop.updateWaveform(waveformData.getSnapshot());
+        updateWaveform();
     };
     desktop.updateWaveform(waveformData.getSnapshot());
     audioPreview.initialiseAudio();
@@ -53,6 +48,8 @@ MainComponent::MainComponent()
 MainComponent::~MainComponent()
 {
     stopTimer();
+    cancelZip.request_stop();
+    zipWorker.removeAllJobs(true, -1);
     auto& browser = desktop.getSamples();
     browser.onSelectionChanged = {};
     browser.onPlayRequested = {};
@@ -120,18 +117,85 @@ void MainComponent::timerCallback()
 
 void MainComponent::updatePreview()
 {
-    desktop.updatePreview(audioPreview.getSnapshot());
+    auto snapshot = audioPreview.getSnapshot();
+    if (preparing || zipError.isNotEmpty())
+    {
+        snapshot.state = preparing ? AudioPreview::State::loading : AudioPreview::State::error;
+        snapshot.message = preparing ? "Preparing " + selectedEntry->path + "..." : zipError;
+        snapshot.playRequested = pendingPlay;
+    }
+    else if (selectedEntry && snapshot.sampleRate > 0)
+        desktop.getSamples().setArchiveMetadata(*selectedEntry, snapshot.durationSeconds, snapshot.sampleRate,
+                                               snapshot.channels, snapshot.bitDepth);
+    desktop.updatePreview(snapshot);
+}
+
+void MainComponent::updateWaveform()
+{
+    auto snapshot = waveformData.getSnapshot();
+    if (preparing || zipError.isNotEmpty())
+    {
+        snapshot.state = preparing ? WaveformData::State::loading : WaveformData::State::error;
+        snapshot.message = preparing ? "Preparing " + selectedEntry->path + "..." : zipError;
+    }
+    desktop.updateWaveform(snapshot);
+}
+
+void MainComponent::selectSource(const SampleSource& source)
+{
+    cancelZip.request_stop();
+    zipWorker.removeAllJobs(false, 0);
+    selectedEntry = source.entry;
+    preparing = selectedEntry.has_value();
+    pendingPlay = false;
+    zipError.clear();
+    audioPreview.loadFile(source.local);
+    waveformData.loadFile(source.local);
+    updateWaveform();
+    updatePreview();
+    if (!preparing)
+        return;
+    cancelZip = {};
+    const auto token = cancelZip.get_token();
+    zipWorker.addJob([this, entry = *selectedEntry, token]
+    {
+        juce::String error;
+        auto file = zipCache.resolve(entry, token, error);
+        if (token.stop_requested())
+            return;
+        juce::MessageManager::callAsync([this, token, file, error]
+        {
+            if (token.stop_requested() || !desktop.getSamples().isSelected(*selectedEntry))
+                return;
+            preparing = false;
+            zipError = error;
+            if (file)
+            {
+                audioPreview.loadFile(*file, file);
+                waveformData.loadFile(*file, file);
+                if (pendingPlay)
+                    audioPreview.play();
+            }
+            pendingPlay = false;
+            updateWaveform();
+            updatePreview();
+        });
+    });
 }
 
 void MainComponent::playSelection()
 {
-    audioPreview.play();
+    if (preparing)
+        pendingPlay = true;
+    else
+        audioPreview.play();
     updatePreview();
     desktop.getSamples().focusList();
 }
 
 void MainComponent::stopPlayback()
 {
+    pendingPlay = false;
     audioPreview.stop();
     updatePreview();
     desktop.getSamples().focusList();
@@ -139,7 +203,10 @@ void MainComponent::stopPlayback()
 
 void MainComponent::togglePlayback()
 {
-    togglePreview(audioPreview);
+    if (preparing)
+        pendingPlay = !pendingPlay;
+    else
+        togglePreview(audioPreview);
     updatePreview();
     desktop.getSamples().focusList();
 }

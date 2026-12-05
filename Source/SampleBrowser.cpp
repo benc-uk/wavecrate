@@ -28,7 +28,7 @@ void assertMessageThread()
 
 struct SampleEntry
 {
-    juce::File file;
+    SampleSource source;
     juce::String name;
     juce::int64 size = -1;
     double duration = 0.0;
@@ -76,7 +76,10 @@ public:
     void request(const juce::File& folder)
     {
         const std::scoped_lock lock(mutex);
-        pending = Request { ++generation, folder };
+        ++generation;
+        pending.reset();
+        if (folder != juce::File())
+            pending = Request { generation.load(), folder };
         completed.reset();
         metadata.clear();
         finished = false;
@@ -122,7 +125,8 @@ private:
 
         try
         {
-            const std::filesystem::path path(request.folder.getFullPathName().toWideCharPointer());
+            const std::filesystem::path path(juce::File::addTrailingSeparator(
+                request.folder.getFullPathName()).toWideCharPointer());
             std::error_code error;
             std::filesystem::directory_iterator iterator(path, error);
             const std::filesystem::directory_iterator end;
@@ -150,7 +154,7 @@ private:
                     if (regularFile)
                     {
                         SampleEntry entry;
-                        entry.file = request.folder.getChildFile(name);
+                        entry.source.local = request.folder.getChildFile(name);
                         entry.name = name;
                         const auto size = iterator->file_size(error);
 
@@ -201,7 +205,7 @@ private:
         std::atomic<bool> readFailed { false };
         juce::String error;
         juce::int64 openedSize = -1;
-        const auto reader = createValidatedWavReader(entry.file, generation, request.generation,
+        const auto reader = createValidatedWavReader(entry.source.local, generation, request.generation,
                                                      readFailed, error, &openedSize);
 
         if (reader != nullptr)
@@ -381,10 +385,10 @@ struct SampleBrowser::Impl final : juce::TableListBoxModel, private juce::Timer
         return static_cast<int>(entries.size());
     }
 
-    juce::File fileAt(int row) const
+    SampleSource sourceAt(int row) const
     {
         if (row >= 0 && static_cast<std::size_t>(row) < entries.size())
-            return entries[static_cast<std::size_t>(row)].file;
+            return entries[static_cast<std::size_t>(row)].source;
 
         return {};
     }
@@ -429,7 +433,9 @@ struct SampleBrowser::Impl final : juce::TableListBoxModel, private juce::Timer
             return {};
 
         const auto& entry = entries[static_cast<std::size_t>(row)];
-        auto text = column == 1 ? entry.file.getFullPathName() : cellText(row, column);
+        auto text = column == 1 ? entry.source.entry
+            ? entry.source.entry->archive.getFullPathName() + "::" + entry.source.entry->path
+            : entry.source.local.getFullPathName() : cellText(row, column);
 
         if (entry.error.isNotEmpty())
             text += "\n" + entry.error;
@@ -457,17 +463,15 @@ struct SampleBrowser::Impl final : juce::TableListBoxModel, private juce::Timer
 
     void selectedRowsChanged(int row) override
     {
-        const auto next = fileAt(row);
-
-        if (selectedFile == next)
+        if (selectedRow == row)
             return;
 
-        selectedFile = next;
+        selectedRow = row;
         const auto revision = ++selectionRevision;
-        postSelectionChanged(revision, next);
+        postSelectionChanged(revision, sourceAt(row));
     }
 
-    void postSelectionChanged(std::uint64_t revision, const juce::File& next)
+    void postSelectionChanged(std::uint64_t revision, const SampleSource& next)
     {
         const juce::Component::SafePointer<SampleBrowser> safe(&owner);
 
@@ -487,7 +491,7 @@ struct SampleBrowser::Impl final : juce::TableListBoxModel, private juce::Timer
 
     void cellDoubleClicked(int row, int, const juce::MouseEvent&) override
     {
-        if (fileAt(row) == juce::File())
+        if (row < 0 || row >= getNumRows())
             return;
 
         list.selectRow(row);
@@ -506,7 +510,7 @@ struct SampleBrowser::Impl final : juce::TableListBoxModel, private juce::Timer
 
     void postCommand(Command command)
     {
-        if (command != Command::stop && selectedFile == juce::File())
+        if (command != Command::stop && selectedRow < 0)
             return;
 
         const auto revision = selectionRevision;
@@ -536,47 +540,88 @@ struct SampleBrowser::Impl final : juce::TableListBoxModel, private juce::Timer
 
     void selectRow(int row)
     {
-        const auto next = fileAt(row);
+        if (row >= getNumRows() || row < 0)
+            row = -1;
         juce::SparseSet<int> selection;
 
-        if (next != juce::File())
+        if (row >= 0)
             selection.addRange({ row, row + 1 });
 
         list.setSelectedRows(selection, juce::dontSendNotification);
 
-        if (next != juce::File())
+        if (row >= 0)
             list.scrollToEnsureRowIsOnscreen(row);
 
-        if (selectedFile == next)
+        if (selectedRow == row)
             return;
 
-        selectedFile = next;
+        selectedRow = row;
         ++selectionRevision;
 
         const auto callback = owner.onSelectionChanged;
 
         if (callback)
-            callback(next);
+            callback(sourceAt(row));
     }
 
-    void openFolder(const juce::File& folder)
+    void openFolder(const juce::File& folder, bool archive = false, const ZipFolder* listing = nullptr)
     {
         ++selectionRevision;
-        ++scanRevision;
-        selectedFile = {};
+        selectedRow = -1;
         list.setSelectedRows({}, juce::dontSendNotification);
         entries.clear();
         list.updateContent();
         currentFolder = folder;
         loading = true;
         setStatus("Loading WAV files...");
-        scanner.request(folder);
-        startTimerHz(30);
+        scanner.request(archive ? juce::File() : folder);
+        if (archive)
+        {
+            stopTimer();
+            loading = listing == nullptr;
+            setStatus("Reading ZIP directory...");
+            if (listing != nullptr)
+            {
+                if (listing->error.isNotEmpty())
+                    setStatus(listing->error, true);
+                else
+                {
+                    for (const auto& sample : listing->samples)
+                    {
+                        SampleEntry entry;
+                        entry.source.entry = sample;
+                        entry.name = sample.path.fromLastOccurrenceOf("/", false, false);
+                        entry.size = sample.bytes <= INT64_MAX ? static_cast<juce::int64>(sample.bytes) : -1;
+                        entry.error = sample.encrypted ? "Password-protected ZIP entry."
+                                                       : "Select to load WAV details.";
+                        entries.push_back(std::move(entry));
+                    }
+                    for (std::size_t i = 0; i < entries.size(); ++i)
+                    {
+                        const auto& path = listing->samples[i].path;
+                        if ((i > 0 && listing->samples[i - 1].path == path)
+                            || (i + 1 < entries.size() && listing->samples[i + 1].path == path))
+                            entries[i].name += " (entry " + juce::String(listing->samples[i].index + 1) + ")";
+                    }
+                    setStatus(entries.empty() ? "No WAV files in this ZIP folder."
+                              : juce::String(getNumRows()) + (entries.size() == 1 ? " WAV file" : " WAV files"));
+                    list.updateContent();
+                }
+            }
+        }
+        else if (folder == juce::File())
+        {
+            loading = false;
+            stopTimer();
+            setStatus("No folder was selected.", true);
+        }
+        else
+            startTimerHz(30);
 
         const auto callback = owner.onSelectionChanged;
 
         if (callback)
-            callback(juce::File());
+            callback({});
     }
 
     void setStatus(const juce::String& text, bool error = false)
@@ -636,9 +681,8 @@ struct SampleBrowser::Impl final : juce::TableListBoxModel, private juce::Timer
     SampleBrowser& owner;
     std::vector<SampleEntry> entries;
     juce::File currentFolder;
-    juce::File selectedFile;
+    int selectedRow = -1;
     std::uint64_t selectionRevision = 0;
-    std::uint64_t scanRevision = 0;
     bool loading = false;
     bool hasError = false;
     FolderScanner scanner;
@@ -667,6 +711,28 @@ void SampleBrowser::openFolder(const juce::File& folder)
     impl->openFolder(folder);
 }
 
+void SampleBrowser::openZipFolder(const juce::File& file, const ZipFolder* listing)
+{
+    impl->openFolder(file, true, listing);
+}
+
+void SampleBrowser::setArchiveMetadata(const ZipEntry& entry, double duration, double rate,
+                                       unsigned int channels, unsigned int bits)
+{
+    if (impl->selectedRow < 0 || impl->selectedRow >= impl->getNumRows())
+        return;
+    auto& row = impl->entries[static_cast<std::size_t>(impl->selectedRow)];
+    if (row.metadataReady || row.source.entry != entry)
+        return;
+    row.duration = duration;
+    row.sampleRate = rate;
+    row.channels = channels;
+    row.bitDepth = bits;
+    row.metadataReady = true;
+    row.error.clear();
+    impl->list.repaintRow(impl->selectedRow);
+}
+
 juce::File SampleBrowser::getCurrentFolder() const
 {
     assertMessageThread();
@@ -676,7 +742,15 @@ juce::File SampleBrowser::getCurrentFolder() const
 juce::File SampleBrowser::getSelectedFile() const
 {
     assertMessageThread();
-    return impl->selectedFile;
+    return impl->sourceAt(impl->selectedRow).local;
+}
+
+bool SampleBrowser::isSelected(const ZipEntry& entry) const
+{
+    assertMessageThread();
+    const int row = impl->selectedRow;
+    return row >= 0 && row < impl->getNumRows()
+        && impl->entries[static_cast<std::size_t>(row)].source.entry == entry;
 }
 
 int SampleBrowser::getNumFiles() const
