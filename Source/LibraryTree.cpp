@@ -1,4 +1,5 @@
 #include "LibraryTree.h"
+#include "UiMetrics.h"
 
 #include <algorithm>
 
@@ -12,7 +13,7 @@ public:
     ~Node() override { cancel.request_stop(); }
 
     bool mightContainSubItems() override { return !loaded || !children.empty(); }
-    int getItemHeight() const override { return 24; }
+    int getItemHeight() const override { return ui::rowHeight; }
     juce::String getUniqueName() const override
     {
         return folder.file.getFullPathName() + (folder.prefix.isEmpty() ? "" : "::" + folder.prefix);
@@ -36,7 +37,7 @@ public:
         }
         else
             g.drawLine(5.0f, iconTop - 1.5f, 11.0f, iconTop - 1.5f, 2.0f);
-        g.setFont(juce::FontOptions(13.0f));
+        g.setFont(juce::FontOptions(ui::textSize));
         g.drawText(label, 25, 0, juce::jmax(0, width - 25), height, juce::Justification::centredLeft);
     }
 

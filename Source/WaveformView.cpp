@@ -1,4 +1,5 @@
 #include "WaveformView.h"
+#include "UiMetrics.h"
 
 #include <algorithm>
 #include <array>
@@ -9,6 +10,27 @@ namespace wavecrate
 {
 namespace
 {
+struct WaveformPalette
+{
+    juce::Colour backgroundTop, backgroundBottom;
+    juce::Colour peak, centre, edge;
+    juce::Colour guide, selection, playhead, playheadOutline;
+};
+
+WaveformPalette studioPalette(bool dark)
+{
+    if (dark)
+        return { juce::Colour(0xff22313a), juce::Colour(0xff151e26),
+                 juce::Colour(0xff49cddf), juce::Colour(0xff1e969d), juce::Colour(0xffa8edf0),
+                 juce::Colour(0xffa8c3d0), juce::Colour(0xffb6a0ff),
+                 juce::Colour(0xffffcf62), juce::Colour(0xff101820) };
+
+    return { juce::Colour(0xfff6fafc), juce::Colour(0xffe7f0f5),
+             juce::Colour(0xff005d72), juce::Colour(0xff007875), juce::Colour(0xff004c60),
+             juce::Colour(0xff547485), juce::Colour(0xff7145bd),
+             juce::Colour(0xff995300), juce::Colour(0xfffffbef) };
+}
+
 bool isValidSummary(const WaveformData::Summary& summary)
 {
     if (!std::isfinite(summary.sampleRate) || summary.sampleRate <= 0.0
@@ -24,7 +46,7 @@ bool isValidSummary(const WaveformData::Summary& summary)
                        });
 }
 
-void addPeakRange(juce::Path& path, const std::vector<WaveformData::Peak>& peaks,
+void addPeakRange(juce::Path& path, juce::Path& edges, const std::vector<WaveformData::Peak>& peaks,
                   const std::vector<WaveformData::Peak>* additionalPeaks,
                   std::size_t first, std::size_t end, float x, float width,
                   float centre, float amplitude, float laneTop, float laneBottom)
@@ -54,7 +76,13 @@ void addPeakRange(juce::Path& path, const std::vector<WaveformData::Peak>& peaks
     const auto visibleTop = std::max(laneTop, top - 0.5f);
     const auto visibleBottom = std::min(laneBottom, bottom + 0.5f);
     if (width > 0.0f && visibleBottom > visibleTop)
+    {
         path.addRectangle(x, visibleTop, width, visibleBottom - visibleTop);
+        edges.startNewSubPath(x, visibleTop);
+        edges.lineTo(x + width, visibleTop);
+        edges.startNewSubPath(x, visibleBottom);
+        edges.lineTo(x + width, visibleBottom);
+    }
 }
 
 juce::int64 boundedFrame(double frame, juce::int64 maximum)
@@ -252,8 +280,11 @@ struct WaveformView::Impl final : juce::ScrollBar::Listener
         geometryBounds = bounds;
         geometryRange = visibleRange;
         geometryMode = channelDisplayMode;
+        artworkDirty = true;
         for (auto& path : paths)
             path.clear();
+        for (auto& edges : peakEdges)
+            edges.clear();
 
         channelCount = 0;
         area = bounds.toFloat().reduced(10.0f, 8.0f);
@@ -289,6 +320,7 @@ struct WaveformView::Impl final : juce::ScrollBar::Listener
             const auto laneBottom = laneTop + laneHeight;
             const auto centre = laneTop + laneHeight * 0.5f;
             centres[channelIndex] = centre;
+            lanes[channelIndex] = { area.getX(), laneTop, area.getWidth(), laneHeight };
 
             for (std::size_t column = 0; column < columnCount; ++column)
             {
@@ -323,10 +355,61 @@ struct WaveformView::Impl final : juce::ScrollBar::Listener
 
                 const auto x = area.getX() + static_cast<float>(left) * area.getWidth();
                 const auto nextX = area.getX() + static_cast<float>(right) * area.getWidth();
-                addPeakRange(path, peaks, additionalPeaks, first, end, x, nextX - x, centre,
+                addPeakRange(path, peakEdges[channelIndex], peaks, additionalPeaks, first, end, x, nextX - x, centre,
                              amplitude, laneTop, laneBottom);
             }
         }
+    }
+
+    void paintArtwork(juce::Graphics& graphics, const WaveformPalette& palette)
+    {
+        graphics.setGradientFill(juce::ColourGradient::vertical(palette.backgroundTop, 0.0f,
+                                                               palette.backgroundBottom,
+                                                               static_cast<float>(owner.getHeight())));
+        graphics.fillRect(owner.getLocalBounds());
+        graphics.setColour(owner.findColour(juce::ListBox::outlineColourId));
+        graphics.drawRect(owner.getLocalBounds());
+        for (int channel = 0; channel < channelCount; ++channel)
+        {
+            const auto index = static_cast<std::size_t>(channel);
+            const auto lane = lanes[index];
+            graphics.setColour(palette.guide.withAlpha(0.16f));
+            for (const auto fraction : { 0.25f, 0.75f })
+            {
+                const auto y = lane.getY() + lane.getHeight() * fraction;
+                graphics.drawLine(lane.getX(), y, lane.getRight(), y, 1.0f);
+            }
+            graphics.setColour(palette.guide.withAlpha(0.3f));
+            graphics.drawLine(area.getX(), centres[index], area.getRight(), centres[index], 1.0f);
+            auto fill = juce::ColourGradient::vertical(palette.peak, lane.getY(),
+                                                       palette.peak, lane.getBottom());
+            fill.addColour(0.5, palette.centre);
+            graphics.setGradientFill(fill);
+            graphics.fillPath(paths[index]);
+            graphics.setColour(palette.edge.withAlpha(0.65f));
+            graphics.strokePath(peakEdges[index], juce::PathStrokeType(0.7f));
+        }
+    }
+
+    void drawArtwork(juce::Graphics& graphics, const WaveformPalette& palette, bool dark)
+    {
+        const auto scale = graphics.getInternalContext().getPhysicalPixelScaleFactor();
+        const auto width = static_cast<int>(std::ceil(static_cast<float>(owner.getWidth()) * scale));
+        const auto height = static_cast<int>(std::ceil(static_cast<float>(owner.getHeight()) * scale));
+        const auto border = owner.findColour(juce::ListBox::outlineColourId);
+        if (artworkDirty || artwork.getWidth() != width || artwork.getHeight() != height
+            || artworkScale != scale || artworkDark != dark || artworkBorder != border)
+        {
+            artwork = juce::Image(juce::Image::RGB, width, height, false, juce::SoftwareImageType());
+            juce::Graphics cachedGraphics(artwork);
+            cachedGraphics.addTransform(juce::AffineTransform::scale(scale));
+            paintArtwork(cachedGraphics, palette);
+            artworkDirty = false;
+            artworkScale = scale;
+            artworkDark = dark;
+            artworkBorder = border;
+        }
+        graphics.drawImage(artwork, owner.getLocalBounds().toFloat());
     }
 
     WaveformView& owner;
@@ -340,13 +423,18 @@ struct WaveformView::Impl final : juce::ScrollBar::Listener
     ChannelDisplayMode geometryMode = ChannelDisplayMode::combined;
     juce::String message { "Select a sample to view its waveform." };
     std::array<juce::Path, 2> paths;
+    std::array<juce::Path, 2> peakEdges;
+    std::array<juce::Rectangle<float>, 2> lanes {};
     std::array<float, 2> centres {};
     juce::Rectangle<float> area;
+    juce::Image artwork;
+    juce::Colour artworkBorder;
+    float artworkScale = 0.0f;
+    bool artworkDirty = true, artworkDark = false;
     int channelCount = 0;
     bool validSummary = false;
     double playbackSeconds = 0.0;
     juce::Range<juce::int64> selection;
-    bool loopEnabled = false;
     DragMode dragMode = DragMode::none;
     bool dragStarted = false;
     juce::Point<float> pressPosition;
@@ -430,6 +518,11 @@ void WaveformView::setPlaybackPosition(double seconds)
     }
 }
 
+WaveformView::ChannelDisplayMode WaveformView::getChannelDisplayMode() const
+{
+    return impl->channelDisplayMode;
+}
+
 void WaveformView::zoomIn()
 {
     if (canZoomIn())
@@ -509,20 +602,13 @@ juce::Range<juce::int64> WaveformView::getSelection() const
     return impl->selection;
 }
 
-void WaveformView::setLoopEnabled(bool shouldLoop)
-{
-    if (impl->loopEnabled != shouldLoop)
-    {
-        impl->loopEnabled = shouldLoop;
-        repaint();
-    }
-}
-
 void WaveformView::paint(juce::Graphics& graphics)
 {
-    graphics.fillAll(findColour(juce::ListBox::backgroundColourId));
-    graphics.setColour(findColour(juce::ListBox::outlineColourId));
-    graphics.drawRect(getLocalBounds());
+    if (getLocalBounds().isEmpty())
+        return;
+    const auto dark = findColour(juce::ListBox::backgroundColourId).getPerceivedBrightness() < 0.5f;
+    const auto palette = studioPalette(dark);
+    impl->drawArtwork(graphics, palette, dark);
 
     if (impl->message.isNotEmpty())
     {
@@ -530,20 +616,10 @@ void WaveformView::paint(juce::Graphics& graphics)
         if (!textBounds.isEmpty())
         {
             graphics.setColour(findColour(juce::Label::textColourId));
-            graphics.setFont(juce::FontOptions(13.0f));
-            graphics.drawFittedText(impl->message, textBounds, juce::Justification::centred, 1);
+            graphics.setFont(juce::FontOptions(ui::textSize));
+            graphics.drawFittedText(impl->message, textBounds, juce::Justification::centred, 3, 1.0f);
         }
         return;
-    }
-
-    for (int channel = 0; channel < impl->channelCount; ++channel)
-    {
-        const auto index = static_cast<std::size_t>(channel);
-        graphics.setColour(findColour(juce::ListBox::outlineColourId));
-        graphics.drawLine(impl->area.getX(), impl->centres[index],
-                          impl->area.getRight(), impl->centres[index], 1.0f);
-        graphics.setColour(findColour(juce::Label::textColourId).withMultipliedAlpha(0.85f));
-        graphics.fillPath(impl->paths[index]);
     }
 
     const auto& selection = impl->selection;
@@ -555,20 +631,24 @@ void WaveformView::paint(juce::Graphics& graphics)
         {
             const auto left = impl->xForBoundary(visible.getStart());
             const auto right = impl->xForBoundary(visible.getEnd());
-            graphics.setColour(findColour(juce::TextEditor::highlightColourId).withAlpha(0.45f));
+            graphics.setColour(palette.selection.withAlpha(0.18f));
             graphics.fillRect(juce::Rectangle<float>(left, area.getY(), std::max(1.0f, right - left),
                                                      area.getHeight()));
         }
 
-        graphics.setColour(juce::Colour(0xff0078d4));
+        const juce::Graphics::ScopedSaveState selectionState(graphics);
+        graphics.reduceClipRegion(area.toNearestInt());
+        graphics.setColour(palette.selection);
         for (const auto frame : { selection.getStart(), selection.getEnd() })
         {
             if (!impl->isBoundaryVisible(frame))
                 continue;
 
             const auto x = impl->xForBoundary(frame);
-            graphics.drawLine(x, area.getY(), x, area.getBottom(), 1.5f);
-            graphics.fillRect(juce::Rectangle<float>(x - 4.0f, area.getY(), 8.0f, 6.0f));
+            graphics.drawLine(x, area.getY(), x, area.getBottom(), 2.0f);
+            graphics.fillRoundedRectangle(juce::Rectangle<float>(x - 5.0f, area.getY(), 10.0f, 10.0f), 2.0f);
+            graphics.fillRoundedRectangle(juce::Rectangle<float>(x - 5.0f, area.getBottom() - 10.0f,
+                                                                  10.0f, 10.0f), 2.0f);
         }
     }
 
@@ -581,28 +661,23 @@ void WaveformView::paint(juce::Graphics& graphics)
         {
             const auto fraction = (frame - start)
                 / static_cast<double>(impl->visibleRange.getLength());
-            const auto x = impl->area.getX() + static_cast<float>(fraction) * impl->area.getWidth();
-            graphics.setColour(findColour(juce::TextEditor::highlightColourId));
-            graphics.drawLine(x, impl->area.getY(), x, impl->area.getBottom(), 1.0f);
-        }
-    }
-
-    if (impl->channelCount > 0 && impl->loopEnabled)
-    {
-        const juce::String text = selection.isEmpty() ? "Loop whole sample" : "Loop selection";
-        const juce::Font font(juce::FontOptions(11.0f));
-        const auto width = juce::GlyphArrangement::getStringWidth(font, text) + 12.0f;
-        const juce::Rectangle<float> badge(impl->area.getRight() - width - 4.0f,
-                                           impl->area.getY() + 4.0f, width, 18.0f);
-        if (badge.getX() >= impl->area.getX() && badge.getBottom() <= impl->area.getBottom())
-        {
-            graphics.setColour(findColour(juce::ListBox::backgroundColourId).withAlpha(0.85f));
-            graphics.fillRoundedRectangle(badge, 3.0f);
-            graphics.setColour(juce::Colour(0xff0078d4));
-            graphics.drawRoundedRectangle(badge, 3.0f, 1.0f);
-            graphics.setColour(findColour(juce::Label::textColourId));
-            graphics.setFont(font);
-            graphics.drawText(text, badge, juce::Justification::centred, false);
+            const auto x = std::floor(impl->area.getX() + static_cast<float>(fraction) * impl->area.getWidth()) + 0.5f;
+            const auto area = impl->area;
+            const juce::Graphics::ScopedSaveState playheadState(graphics);
+            graphics.reduceClipRegion(area.toNearestInt());
+            graphics.setColour(palette.playhead.withAlpha(0.15f));
+            graphics.drawLine(x, area.getY(), x, area.getBottom(), 9.0f);
+            graphics.setColour(palette.playheadOutline.withAlpha(0.9f));
+            graphics.drawLine(x, area.getY(), x, area.getBottom(), 5.0f);
+            graphics.setColour(palette.playhead);
+            graphics.drawLine(x, area.getY(), x, area.getBottom(), 3.0f);
+            juce::Path head;
+            head.addTriangle(x - 6.0f, area.getY() + 1.0f,
+                             x + 6.0f, area.getY() + 1.0f, x, area.getY() + 11.0f);
+            graphics.setColour(palette.playheadOutline);
+            graphics.strokePath(head, juce::PathStrokeType(2.0f));
+            graphics.setColour(palette.playhead);
+            graphics.fillPath(head);
         }
     }
 }

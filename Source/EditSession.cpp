@@ -432,6 +432,10 @@ struct EditSession::Impl final : juce::AsyncUpdater
         bool reverse = false;
         std::optional<FadeDirection> fadeDirection;
         FadeShape fadeShape = FadeShape::linear;
+        bool crop = false;
+        bool polarity = false;
+        bool dcRemoval = false;
+        std::array<double, 2> dcOffsets {};
 
         double gainAt(juce::int64 frame) const
         {
@@ -454,7 +458,7 @@ struct EditSession::Impl final : juce::AsyncUpdater
         }
     };
 
-    enum class Kind { load, render, normalise, exportFile };
+    enum class Kind { load, render, normalise, exportFile, removeDc, trimSilence };
 
     struct Request
     {
@@ -463,6 +467,7 @@ struct EditSession::Impl final : juce::AsyncUpdater
         Snapshot base;
         std::shared_ptr<const juce::File> sourceLease;
         SourceRevision sourceRevision;
+        juce::int64 originalFrames = 0;
         std::vector<Operation> history;
         std::size_t cursor = 0;
         std::uint64_t savedRevision = 0;
@@ -471,6 +476,8 @@ struct EditSession::Impl final : juce::AsyncUpdater
         bool wholeExport = false;
         Operation proposed;
         double targetPeak = 0.0;
+        double silenceThreshold = 0.0;
+        juce::int64 paddingFrames = 0;
     };
 
     bool cancelled(const Request& request) const
@@ -524,6 +531,7 @@ struct EditSession::Impl final : juce::AsyncUpdater
         result.base = snapshot;
         result.sourceLease = sourceLease;
         result.sourceRevision = *revision;
+        result.originalFrames = originalFrames;
         result.history = history;
         result.cursor = cursor;
         result.savedRevision = savedRevision;
@@ -561,6 +569,7 @@ struct EditSession::Impl final : juce::AsyncUpdater
         cursor = 0;
         savedRevision = 0;
         revision.reset();
+        originalFrames = 0;
         sourceLease = std::move(lease);
         snapshot = {};
         snapshot.source = file;
@@ -761,6 +770,115 @@ struct EditSession::Impl final : juce::AsyncUpdater
         enqueue(std::move(request), direction == FadeDirection::in ? "Fading in..." : "Fading out...");
     }
 
+    void cropToSelection(juce::Range<juce::int64> frames)
+    {
+        const std::lock_guard lock(mutex);
+        if (!commandAllowed())
+            return;
+
+        if (frames.isEmpty())
+        {
+            fail("Select a non-empty region before cropping.");
+            return;
+        }
+
+        juce::String error;
+        juce::Range<juce::int64> range;
+        if (!resolveRange(frames, snapshot.totalFrames, range, error))
+        {
+            fail(error);
+            return;
+        }
+        if (range.getLength() == snapshot.totalFrames)
+        {
+            snapshot.state = State::ready;
+            snapshot.message = "The selection already covers the whole sample; audio is unchanged.";
+            triggerAsyncUpdate();
+            return;
+        }
+        if (cursor >= maximumOperations)
+        {
+            fail("The edit session has reached its 32-operation limit. Export or discard before starting a new session.");
+            return;
+        }
+
+        auto request = requestFor(Kind::render);
+        request.history.resize(cursor);
+        Operation operation { range, 1.0, ++nextRevision };
+        operation.crop = true;
+        request.history.push_back(operation);
+        request.cursor = request.history.size();
+        enqueue(std::move(request), "Cropping to selection...");
+    }
+
+    void trimSilence(double thresholdDecibels, double paddingMilliseconds)
+    {
+        const std::lock_guard lock(mutex);
+        if (!commandAllowed())
+            return;
+        if (!std::isfinite(thresholdDecibels) || thresholdDecibels < -120.0 || thresholdDecibels > 0.0)
+        {
+            fail("Silence threshold must be a finite value from -120 to 0 dBFS.");
+            return;
+        }
+        if (!std::isfinite(paddingMilliseconds) || paddingMilliseconds < 0.0 || paddingMilliseconds > 1000.0)
+        {
+            fail("Trim padding must be a finite value from 0 to 1000 ms.");
+            return;
+        }
+        auto request = requestFor(Kind::trimSilence);
+        request.proposed = { { 0, snapshot.totalFrames }, 1.0, ++nextRevision };
+        request.proposed.crop = true;
+        request.silenceThreshold = std::pow(10.0, thresholdDecibels / 20.0);
+        request.paddingFrames = static_cast<juce::int64>(
+            std::llround(snapshot.sampleRate * paddingMilliseconds / 1000.0));
+        enqueue(std::move(request), "Finding leading and trailing silence...");
+    }
+
+    void removeDcOffset(juce::Range<juce::int64> frames)
+    {
+        const std::lock_guard lock(mutex);
+        if (!commandAllowed())
+            return;
+        juce::String error;
+        juce::Range<juce::int64> range;
+        if (!resolveRange(frames, snapshot.totalFrames, range, error))
+        {
+            fail(error);
+            return;
+        }
+        auto request = requestFor(Kind::removeDc);
+        request.proposed = { range, 1.0, ++nextRevision };
+        request.proposed.dcRemoval = true;
+        enqueue(std::move(request), "Measuring DC offset...");
+    }
+
+    void invertPolarity(juce::Range<juce::int64> frames)
+    {
+        const std::lock_guard lock(mutex);
+        if (!commandAllowed())
+            return;
+        juce::String error;
+        juce::Range<juce::int64> range;
+        if (!resolveRange(frames, snapshot.totalFrames, range, error))
+        {
+            fail(error);
+            return;
+        }
+        if (cursor >= maximumOperations)
+        {
+            fail("The edit session has reached its 32-operation limit. Export or discard before starting a new session.");
+            return;
+        }
+        auto request = requestFor(Kind::render);
+        request.history.resize(cursor);
+        Operation operation { range, 1.0, ++nextRevision };
+        operation.polarity = true;
+        request.history.push_back(operation);
+        request.cursor = request.history.size();
+        enqueue(std::move(request), "Inverting polarity...");
+    }
+
     void discard()
     {
         std::shared_ptr<const juce::File> retiredAudition;
@@ -862,7 +980,7 @@ struct EditSession::Impl final : juce::AsyncUpdater
 
         if (reader && request.kind != Kind::load
             && (reader->sampleRate != request.base.sampleRate
-                || reader->lengthInSamples != request.base.totalFrames
+                || reader->lengthInSamples != request.originalFrames
                 || reader->numChannels != request.base.channels
                 || reader->bitsPerSample != request.base.bitDepth
                 || reader->usesFloatingPointData != request.base.floatingPoint))
@@ -886,7 +1004,7 @@ struct EditSession::Impl final : juce::AsyncUpdater
         std::array<std::array<int, blockFrames>, 2> integral;
         std::array<std::array<double, blockFrames>, 2> values;
         std::array<juce::int64, blockFrames> sourceFrames;
-        std::array<std::uint32_t, blockFrames> gainMasks;
+        std::array<std::uint32_t, blockFrames> changeMasks;
         // Heap storage is bounded by 32 operations and one read block, shared by channels.
         std::vector<std::array<double, blockFrames>> gains;
     };
@@ -898,8 +1016,8 @@ struct EditSession::Impl final : juce::AsyncUpdater
         if (cancelled(request))
             return false;
 
-        // Resolve scalar coefficients at their intermediate timeline positions
-        // before earlier reverses map those positions back to original frames.
+        // Resolve coefficients in each edit's timeline before earlier crops and
+        // reverses map those positions back to original frames.
         for (int frame = 0; frame < count; ++frame)
         {
             auto mapped = position + frame;
@@ -909,6 +1027,11 @@ struct EditSession::Impl final : juce::AsyncUpdater
             {
                 const auto& operation = request.history[index - 1];
 
+                if (operation.crop)
+                {
+                    mapped += operation.frames.getStart();
+                    continue;
+                }
                 if (!operation.frames.contains(mapped))
                     continue;
 
@@ -922,7 +1045,7 @@ struct EditSession::Impl final : juce::AsyncUpdater
             }
 
             block.sourceFrames[static_cast<std::size_t>(frame)] = mapped;
-            block.gainMasks[static_cast<std::size_t>(frame)] = mask;
+            block.changeMasks[static_cast<std::size_t>(frame)] = mask;
         }
 
         std::array<int*, 2> pointers { block.readIntegral[0].data(), block.readIntegral[1].data() };
@@ -996,10 +1119,21 @@ struct EditSession::Impl final : juce::AsyncUpdater
 
                     for (std::size_t index = 0; index < request.cursor; ++index)
                     {
-                        if ((block.gainMasks[output] & (std::uint32_t { 1 } << index)) != 0)
+                        if ((block.changeMasks[output] & (std::uint32_t { 1 } << index)) != 0)
                         {
-                            const auto gain = block.gains[index][output];
-                            value = gain == 0.0 ? 0.0 : std::clamp(value * gain, -1.0, 1.0);
+                            const auto& operation = request.history[index];
+                            if (operation.polarity)
+                                value = -value;
+                            else if (operation.dcRemoval)
+                            {
+                                if (operation.dcOffsets[channel] != 0.0)
+                                    value = std::clamp(value - operation.dcOffsets[channel], -1.0, 1.0);
+                            }
+                            else
+                            {
+                                const auto gain = block.gains[index][output];
+                                value = gain == 0.0 ? 0.0 : std::clamp(value * gain, -1.0, 1.0);
+                            }
                         }
                     }
 
@@ -1038,6 +1172,76 @@ struct EditSession::Impl final : juce::AsyncUpdater
         return !cancelled(request);
     }
 
+    bool analyseCleaning(Request& request, juce::AudioFormatReader& reader,
+                         std::atomic<bool>& readFailed, bool& unchanged, juce::String& message,
+                         juce::String& error)
+    {
+        ProcessedBlock block(static_cast<int>(reader.numChannels), request.cursor);
+        const auto range = request.proposed.frames;
+        std::array<double, 2> sums {}, corrections {};
+        auto first = range.getEnd();
+        juce::int64 last = range.getStart();
+        for (auto position = range.getStart(); position < range.getEnd();)
+        {
+            const auto count = static_cast<int>(std::min<juce::int64>(blockFrames, range.getEnd() - position));
+            if (!readProcessed(request, reader, readFailed, block, position, count, error))
+                return false;
+            for (unsigned int channel = 0; channel < reader.numChannels; ++channel)
+            {
+                for (int frame = 0; frame < count; ++frame)
+                {
+                    const auto value = block.values[channel][static_cast<std::size_t>(frame)];
+                    if (request.kind == Kind::removeDc)
+                    {
+                        const auto corrected = value - corrections[channel];
+                        const auto next = sums[channel] + corrected;
+                        corrections[channel] = (next - sums[channel]) - corrected;
+                        sums[channel] = next;
+                    }
+                    else if (std::abs(value) > request.silenceThreshold)
+                    {
+                        first = std::min(first, position + frame);
+                        last = std::max(last, position + frame + 1);
+                    }
+                }
+            }
+            position += count;
+        }
+        if (request.kind == Kind::removeDc)
+        {
+            unchanged = true;
+            for (unsigned int channel = 0; channel < reader.numChannels; ++channel)
+            {
+                const auto offset = sums[channel] / static_cast<double>(range.getLength());
+                if (!std::isfinite(offset))
+                {
+                    error = "The DC offset could not be measured safely.";
+                    return false;
+                }
+                request.proposed.dcOffsets[channel] = offset;
+                unchanged = unchanged && offset == 0.0;
+            }
+            if (unchanged)
+                message = "The selected audio has no DC offset; audio is unchanged.";
+        }
+        else if (first >= last)
+        {
+            unchanged = true;
+            message = "No audio exceeds the silence threshold; the sample is unchanged.";
+        }
+        else
+        {
+            request.proposed.frames = {
+                std::max<juce::int64>(0, first - request.paddingFrames),
+                last + std::min(request.paddingFrames, range.getEnd() - last)
+            };
+            unchanged = request.proposed.frames == range;
+            if (unchanged)
+                message = "No leading or trailing silence can be removed with this padding; audio is unchanged.";
+        }
+        return !cancelled(request);
+    }
+
     bool writeProcessed(const Request& request, juce::AudioFormatReader& reader,
                         std::atomic<bool>& readFailed, WavOutput& output,
                         juce::Range<juce::int64> frames, juce::String& error)
@@ -1065,7 +1269,7 @@ struct EditSession::Impl final : juce::AsyncUpdater
                     {
                         // Preserve exact PCM bits for permutations and unity fade
                         // endpoints. Only changed scalar samples are quantised.
-                        if (block.gainMasks[index] != 0
+                        if (block.changeMasks[index] != 0
                             && value != static_cast<double>(block.integral[channel][index]) / 2147483648.0)
                         {
                             const auto bits = request.base.bitDepth;
@@ -1114,12 +1318,19 @@ struct EditSession::Impl final : juce::AsyncUpdater
         GeneratedFile temporary;
         temporary.created = generatedCreated;
         bool succeeded = reader != nullptr && !cancelled(request);
+        if (succeeded)
+        {
+            result.totalFrames = reader->lengthInSamples;
+            for (std::size_t index = 0; index < request.cursor; ++index)
+                if (request.history[index].crop)
+                    result.totalFrames = request.history[index].frames.getLength();
+        }
         bool unchanged = false;
         juce::String successMessage = request.kind == Kind::exportFile
             ? "Exported WAV: " + request.destination.getFullPathName()
             : request.kind == Kind::load ? juce::String() : "Edit session ready.";
 
-        if (succeeded && request.kind == Kind::normalise)
+        if (succeeded && (request.kind == Kind::normalise || request.kind == Kind::removeDc))
         {
             // Reject an impossible working output before scanning a long source.
             const auto bytes = WavOutput::sizeFor(result.totalFrames, result.channels, 32, true, error);
@@ -1130,7 +1341,10 @@ struct EditSession::Impl final : juce::AsyncUpdater
                 error = "Edited audition exceeds the 512 MiB working WAV limit. Original WAV export is still available.";
                 succeeded = false;
             }
+        }
 
+        if (succeeded && request.kind == Kind::normalise)
+        {
             double peak = 0.0;
 
             if (succeeded)
@@ -1158,17 +1372,27 @@ struct EditSession::Impl final : juce::AsyncUpdater
                     error = "The peak normalisation gain could not be resolved safely.";
                     succeeded = false;
                 }
-                else if (!unchanged && request.cursor >= maximumOperations)
-                {
-                    error = "The edit session has reached its 32-operation limit. Export or discard before starting a new session.";
-                    succeeded = false;
-                }
-                else if (!unchanged)
-                {
-                    request.history.resize(request.cursor);
-                    request.history.push_back(request.proposed);
-                    request.cursor = request.history.size();
-                }
+            }
+        }
+
+        if (succeeded && (request.kind == Kind::removeDc || request.kind == Kind::trimSilence))
+            succeeded = analyseCleaning(request, *reader, readFailed, unchanged, successMessage, error);
+
+        if (succeeded && !unchanged && (request.kind == Kind::normalise
+            || request.kind == Kind::removeDc || request.kind == Kind::trimSilence))
+        {
+            if (request.cursor >= maximumOperations)
+            {
+                error = "The edit session has reached its 32-operation limit. Export or discard before starting a new session.";
+                succeeded = false;
+            }
+            else
+            {
+                request.history.resize(request.cursor);
+                request.history.push_back(request.proposed);
+                request.cursor = request.history.size();
+                if (request.kind == Kind::trimSilence)
+                    result.totalFrames = request.proposed.frames.getLength();
             }
         }
 
@@ -1265,6 +1489,8 @@ struct EditSession::Impl final : juce::AsyncUpdater
             snapshot = std::move(result);
             snapshot.state = State::ready;
             revision = captured;
+            if (request.kind == Kind::load)
+                originalFrames = snapshot.totalFrames;
             sourceLease = request.sourceLease;
             history = std::move(request.history);
             cursor = request.cursor;
@@ -1329,6 +1555,7 @@ struct EditSession::Impl final : juce::AsyncUpdater
     Snapshot snapshot;
     std::shared_ptr<const juce::File> sourceLease;
     std::optional<SourceRevision> revision;
+    juce::int64 originalFrames = 0;
     std::vector<Operation> history;
     std::size_t cursor = 0;
     std::uint64_t savedRevision = 0;
@@ -1362,6 +1589,16 @@ void EditSession::applyFade(juce::Range<juce::int64> frames, FadeDirection direc
 {
     impl->applyFade(frames, direction, shape);
 }
+void EditSession::cropToSelection(juce::Range<juce::int64> frames)
+{
+    impl->cropToSelection(frames);
+}
+void EditSession::trimSilence(double thresholdDecibels, double paddingMilliseconds)
+{
+    impl->trimSilence(thresholdDecibels, paddingMilliseconds);
+}
+void EditSession::removeDcOffset(juce::Range<juce::int64> frames) { impl->removeDcOffset(frames); }
+void EditSession::invertPolarity(juce::Range<juce::int64> frames) { impl->invertPolarity(frames); }
 void EditSession::undo() { impl->moveHistory(-1); }
 void EditSession::redo() { impl->moveHistory(1); }
 void EditSession::discard() { impl->discard(); }

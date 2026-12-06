@@ -47,6 +47,12 @@ public:
     // Span the selection (or whole sample) with linked-channel 0/1 endpoints.
     // A one-frame range is unchanged.
     void applyFade(juce::Range<juce::int64> frames, FadeDirection direction, FadeShape shape);
+    // Keep only the non-empty selection, rebasing the retained audio to frame zero.
+    void cropToSelection(juce::Range<juce::int64> frames);
+    // Whole-sample trim; padding is retained on both ends. All-silent audio is unchanged.
+    void trimSilence(double thresholdDecibels, double paddingMilliseconds);
+    void removeDcOffset(juce::Range<juce::int64> frames = {});
+    void invertPolarity(juce::Range<juce::int64> frames = {});
     void undo();
     void redo();
     void discard();

@@ -39,6 +39,13 @@ MainComponent::MainComponent() : desktop(BrowserSettings::defaultFile())
         changeEdit([this, targetDecibels] { editSession.normalisePeak(editRegion, targetDecibels); });
     };
     desktop.onReverseRequested = [this] { changeEdit([this] { editSession.applyReverse(editRegion); }); };
+    desktop.onCropRequested = [this] { changeEdit([this] { editSession.cropToSelection(editRegion); }); };
+    desktop.onTrimSilenceRequested = [this](double threshold, double padding)
+    {
+        changeEdit([this, threshold, padding] { editSession.trimSilence(threshold, padding); });
+    };
+    desktop.onRemoveDcOffsetRequested = [this] { changeEdit([this] { editSession.removeDcOffset(editRegion); }); };
+    desktop.onInvertPolarityRequested = [this] { changeEdit([this] { editSession.invertPolarity(editRegion); }); };
     desktop.onFadeRequested = [this](EditSession::FadeDirection direction, EditSession::FadeShape shape)
     {
         changeEdit([this, direction, shape] { editSession.applyFade(editRegion, direction, shape); });
@@ -64,7 +71,6 @@ MainComponent::MainComponent() : desktop(BrowserSettings::defaultFile())
     audioPreview.initialiseAudio();
     updatePreview();
     updateEditing();
-    startTimerHz(10);
     setSize(1280, 800);
 }
 
@@ -89,6 +95,10 @@ MainComponent::~MainComponent()
     desktop.onGainRequested = {};
     desktop.onNormaliseRequested = {};
     desktop.onReverseRequested = {};
+    desktop.onCropRequested = {};
+    desktop.onTrimSilenceRequested = {};
+    desktop.onRemoveDcOffsetRequested = {};
+    desktop.onInvertPolarityRequested = {};
     desktop.onFadeRequested = {};
     desktop.onUndoRequested = {};
     desktop.onRedoRequested = {};
@@ -115,6 +125,11 @@ bool MainComponent::keyPressed(const juce::KeyPress& key)
         || (key.getModifiers().isAltDown() && (key.isKeyCode('S') || key.isKeyCode('s'))))
     {
         desktop.showSampleMenu();
+        return true;
+    }
+    if (key.getModifiers().isAltDown() && (key.isKeyCode('V') || key.isKeyCode('v')))
+    {
+        desktop.showViewMenu();
         return true;
     }
     if (dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr)
@@ -210,6 +225,9 @@ void MainComponent::updatePreview()
         desktop.getSamples().setArchiveMetadata(*selectedEntry, snapshot.durationSeconds, snapshot.sampleRate,
                                                snapshot.channels, snapshot.bitDepth);
     desktop.updatePreview(snapshot);
+    const auto refreshRate = snapshot.state == AudioPreview::State::playing ? 60 : 10;
+    if (getTimerInterval() != 1000 / refreshRate)
+        startTimerHz(refreshRate);
 }
 
 void MainComponent::updateWaveform()

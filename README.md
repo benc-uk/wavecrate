@@ -9,10 +9,13 @@ The [original four icon designs](Assets/Icons/concepts.svg) are kept for referen
 **Current scope:** navigate local folders and ZIP sample packs, preview WAV files, zoom, pan or seek
 within their waveform overviews, and select or loop a region. E1.1 provides gain editing,
 undo/redo and export to a new WAV; E1.2 adds peak normalisation and reverse.
-E1.3 adds fade in/out with explicit shapes. Crop, format conversions and a
-persistent catalogue remain deferred.
+E1.3 adds fade in/out with explicit shapes. E1.5 adds crop to selection only.
+Sample cleaning adds trim silence, DC offset removal and polarity inversion.
+Remove-selection, sample-level zoom, zero-crossing snap, format conversions and
+a persistent catalogue remain deferred.
 
-**Current status:** M1, M1.1, M2, M2.1, M2.2, M4 and E1.1-E1.3 are implemented.
+**Current status:** M1, M1.1, M2, M2.1, M2.2, M4, E1.1-E1.3 and the crop portion
+of E1.5 are implemented, along with the three sample-cleaning operations.
 M3 (file management) was withdrawn.
 Release compilation was last verified for M2.2.
 Clean-machine compatibility remains a release task.
@@ -85,12 +88,28 @@ repeated under the waveform. The **Sample** menu below the title bar provides ed
 there is no separate editing button row. Drag the horizontal and
 vertical dividers to resize the panes. Fonts and neutral colours follow a
 Windows-style desktop presentation, with the system light/dark setting.
+Main text is 16 px, status text and tooltips are 15 px, and folder headings are
+18 px (before Windows display scaling). Folder and sample rows have extra spacing.
+In narrow windows, playback details move below the transport controls rather than
+being squeezed into small text. Long paths and status messages are shortened on
+screen, with their full text available in tooltips.
+
+The waveform uses a Cool studio palette: a shaded teal/cyan fill, fine peak
+outlines and faint amplitude guides over a subtle background gradient.
+The amber playhead has a 3 px line, contrasting outline and triangular head;
+violet selection boundaries have larger square handles. Colours adapt to the
+Windows light/dark theme. Static waveform artwork is cached at the display's
+pixel scale, so playhead updates do not redraw the gradients and peak outlines.
+Playback position updates target 60 Hz while playing; idle status updates use
+10 Hz. The marker follows the actual transport position, including seeks and
+loop wraps. These are display changes only.
 
 Folder discovery and audio file preparation run in the background.
 
 Waveforms initially show the entire recording. Stereo files default to a combined
 view, showing the lowest and highest peaks from either channel in one lane. Use
-the **View: Combined** menu to choose **View: Stereo** for separate channels.
+the menu bar's **View > Stereo waveform** to show separate channels, or
+**View > Combined waveform** to combine them. A tick marks the current choice.
 Mono files always use one lane. The choice lasts for the current session and
 changes the display only, not playback. Peaks are generated in the background
 using bounded read buffers and at most 4,096 bins per channel. The in-memory
@@ -116,7 +135,8 @@ click without dragging seeks and clears the selection. With a selection, Play
 starts at the selection start (or the cursor, if it is inside the selection) and
 stops at the selection end. The Loop toggle (L) loops the selection, or the whole
 sample when nothing is selected. It defaults off and stays set when you change
-samples. The waveform badge and position text show the current loop mode.
+samples. The Loop button and transport position text show the current loop mode;
+there is no redundant loop reminder over the waveform.
 Selections are frame-accurate and not saved. Selecting and auditioning alone do not
 change audio. **Escape** clears the waveform selection, stops playback and
 rewinds to the start. It leaves edits, zoom/pan and the Loop toggle unchanged.
@@ -133,7 +153,8 @@ not start playback; changing the selection or folder stops the previous sample.
 | Play/stop | Space, including cancellation of a pending Play |
 | Stop and rewind, keeping the selection | Stop |
 | Clear selection, stop and rewind | Escape |
-| Show combined or separate stereo waveforms | View: Combined / View: Stereo menu |
+| Show combined or separate stereo waveforms | View > Combined waveform / Stereo waveform |
+| Open the waveform view menu | View or Alt+V |
 | Zoom in/out | +/- buttons, or mouse wheel over the waveform |
 | Zoom to the selected region | Zoom selection or Z |
 | Pan the waveform | Right-drag, Shift+wheel, horizontal wheel or scrollbar |
@@ -146,6 +167,10 @@ not start playback; changing the selection or folder stops the previous sample.
 | Normalise the selected audio or whole sample | Sample > Normalise... |
 | Reverse the selected audio or whole sample | Sample > Reverse |
 | Fade the selected audio or whole sample | Sample > Fade in... / Fade out... |
+| Keep only the selected audio in the working sample | Sample > Crop to selection |
+| Trim leading/trailing silence from the whole sample | Sample > Trim silence... |
+| Remove the mean bias from each audio channel | Sample > Remove DC offset |
+| Flip the sign of selected audio or the whole sample | Sample > Invert polarity |
 | Undo an audio edit | Sample > Undo or Ctrl+Z |
 | Redo an audio edit | Sample > Redo, Ctrl+Y or Ctrl+Shift+Z |
 | Discard the working edits | Sample > Discard edits... |
@@ -169,7 +194,7 @@ without changing the selected sample or discarding edits. Exports elsewhere do
 not change the current listing. Preview, region selection and
 working-session edits never modify source WAVs or ZIP packs.
 
-### Audio editing and WAV export (E1.1-E1.3)
+### Audio editing and WAV export
 
 Choose **Sample > Gain...**, set **Gain dB** in the dialog, then choose **Apply**.
 Cancel closes the dialog without changing audio. A selection targets only that range;
@@ -184,6 +209,24 @@ set from -60 to 0 dBFS. Both stereo channels use one gain, preserving their
 balance. This is peak normalisation, not RMS or loudness normalisation. Silent
 audio is left unchanged with a status message; normalising already-target audio
 does not add an undo step. Analysis and rendering run in the background.
+
+**Sample > Trim silence...** removes leading/trailing silence from the whole
+edited sample, regardless of selection. Set a threshold from -120 to 0 dBFS
+(default -60) and padding from 0 to 1000 ms (default 0). Frames exceeding the
+threshold in either channel are retained, with padding on both ends. Apply
+remembers the settings for this session; Cancel changes nothing. Audio entirely
+below the threshold, or already trimmed with the requested padding, stays
+unchanged without discarding redo history.
+
+**Sample > Remove DC offset** measures the selected audio, or the whole sample,
+and subtracts each channel's own mean. Zero-offset channels are unchanged.
+Changed peaks beyond full scale are hard-clipped, as with gain.
+Zero DC in every channel is a no-op that retains redo history.
+
+**Sample > Invert polarity** negates sample values in the selection, or the whole
+sample. Duration and channels are unchanged. Floating-point headroom is retained.
+On integer PCM export, the unrepresentable positive counterpart of the minimum
+negative sample is clipped to the largest positive value.
 
 **Sample > Reverse** reverses frame order in the selection, or the whole sample
 without a selection. Stereo channels remain paired. Audio outside the selection,
@@ -205,15 +248,25 @@ scale, as with gain. Audio outside the range, duration,
 sample rate and channel count stay unchanged. Exporting only part of a faded
 region keeps its existing envelope rather than stretching the fade to fit.
 
+**Sample > Crop to selection** keeps only the selected [startFrame, endFrame)
+audio and rebases it to frame zero. It is disabled without a selection.
+Both channels are kept together, with no rate or format conversion.
+A selection covering the whole sample is unchanged and retains redo history.
+Crop is undoable; original WAVs and ZIP packs are never modified.
+
 Playback stops for an edit. Play then auditions the committed edited audio, using
 the existing region and loop controls. The waveform refreshes without changing a
-compatible zoom range or selection. Undo/Redo affects audio edits, not selection
-or navigation. **Sample > Discard edits...** confirms restoring the original and clearing history.
+compatible zoom range or selection. Crop and duration-changing silence trims
+rewind to zero, clear the selection and fit the shortened waveform.
+Undo/redo that changes duration also clears
+the selection and fits the waveform; the Loop toggle stays unchanged.
+Other undo/redo operations preserve compatible selection and navigation.
+**Sample > Discard edits...** confirms restoring the original and clearing history.
 Undoing all edits also returns to the original.
 
 **Sample > Export WAV...** writes the edited whole sample, or just the current selection, to a
 new WAV. It keeps the source sample rate, channels, bit depth and PCM/float
-encoding. Format conversions and crop are not implemented.
+encoding. Export format conversions are not implemented.
 Existing destinations are never overwritten, including the
 original WAV. ZIP entries export to ordinary files outside the pack. WAV metadata
 such as cue markers and embedded tags is not copied.
@@ -251,6 +304,37 @@ build, 386 sample-browser checks, 140 folder-navigation checks and 598
 waveform/menu/selection checks. Actual background exports were checked for
 automatic listing updates, metadata and retained source selection/history.
 No Release build or audio-device check was run for this follow-up.
+
+The readability follow-up passed an incremental Debug app/test build and
+847 waveform/layout/dialog, 394 sample-browser and 141 folder-navigation checks.
+Larger controls fit at the minimum window size and across the transport layout
+boundary. No Release build or separate native-window visual inspection was run.
+
+The Cool studio follow-up passed an incremental Debug app/test build and
+873 waveform/navigation checks, including rendered gradients, contrast and
+playhead/selection visibility in light and dark themes. No Release build or
+separate native-window visual inspection was run.
+
+The playhead smoothness follow-up passed an incremental Debug app/test build and
+1,000 waveform/navigation checks. Cached 1280 x 300 stereo software rendering
+averaged 0.482 ms per frame across 60 frames, excluding pixel checks and GPU
+synchronisation. Actual client-PC or RDP display smoothness was not observed.
+
+The View-menu and loop-reminder cleanup passed an incremental Debug app/test
+build and 928 waveform/menu/rendering checks. Menu choices retain selection and
+zoom, and toggling Loop no longer changes the waveform artwork.
+
+Crop to selection passed an incremental Debug app/test build, 1,726 edit-session
+checks and 956 waveform/menu/navigation checks. These cover mixed and repeated
+crops, exact PCM32 export, shortened audition, undo/redo, cancellation and
+selection reset. Audible playback and a separate native-window inspection were
+not exercised.
+
+Sample cleaning passed an incremental Debug app/test build, 1,956 edit-session
+checks and 996 waveform/menu/dialog checks. These cover per-channel DC analysis,
+selection boundaries, linked stereo trim/padding, no-op history, PCM32 polarity,
+float headroom, mixed edits, cancellation and trim Apply/Cancel/target guards.
+Audible playback and a separate native-window inspection were not exercised.
 
 ## Minimum Windows toolchain, without the Visual Studio IDE
 

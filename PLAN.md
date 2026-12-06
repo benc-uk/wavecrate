@@ -28,16 +28,67 @@ users to import or extract whole libraries.
 | M3 | File management | Withdrawn | M1.1 | Removed after implementation; not scheduled |
 | M4 | ZIP libraries and preview cache | Done | M2 | Browse ZIP entries as folders without whole-pack extraction; preview via per-entry temporary files; bounded cache and safe invalidation |
 | M5 | Scale, recovery and distribution | Planned | M4 | Representative large-folder checks, device/drive-loss recovery and a clean-machine release check |
-| E1 | Sample editing | In progress | M2.2 | E1.1-E1.3 delivered; conversion and precision tools remain separate steps |
+| E1 | Sample editing | In progress | M2.2 | E1.1-E1.3, E1.5 crop and sample cleaning delivered; conversion and remaining precision tools are separate steps |
 | E2 | Catalogue and curation (deferred epic) | Planned | M1.1 | Persistent catalogue, indexing and search; tags, favourites, ratings, notes, collections and saved regions; implement later |
 
 Dependencies describe technical
 requirements, not a promise to implement everything in one pass.
 M2.1 adds the viewport navigation used by M2.2.
-E1.1-E1.3 are implemented. E1.4 onward and all of E2 remain deferred.
+E1.1-E1.3 and crop to selection from E1.5 are implemented. E1.4, the remaining
+E1.5 tools and all of E2 remain deferred.
+The sample-cleaning follow-up adds trim silence, DC removal and polarity inversion.
 Neither epic is a prerequisite for M4 or M5.
 Until E2 is scheduled, browsing is folder-based: the folder tree and per-folder
 sample lists are the only way to find samples.
+
+## Desktop readability follow-up
+
+Done: main text is 16 px, secondary text/tooltips are 15 px and headings are
+18 px; rows, column widths and controls are enlarged to match. The
+Windows theme and existing navigation/audio behaviour are unchanged. Narrow windows place
+playback details below the controls instead of shrinking the text.
+The incremental Debug app/test build and focused waveform/layout/dialog (847),
+sample-browser (394) and folder-navigation (141) checks passed. These cover
+larger editable gain values, header widths, control fit and non-overlap at the
+minimum window size and the single/two-row transport boundary. No Release build
+or separate native-window visual inspection was run.
+
+## Cool studio waveform follow-up
+
+Done: theme-aware background and teal/cyan waveform gradients, fine peak
+edges and faint amplitude guides. The amber playhead has a 3 px line, contrasting
+outline and triangular head; violet selections have larger square handles.
+The existing cached peak geometry, frame mapping, playback and navigation are
+preserved; outline edges are cached with the peaks.
+The incremental Debug app/test build and 873 focused waveform/navigation checks
+passed. Rendered light/dark checks cover gradients, waveform/background contrast
+of at least 3:1, playhead width and outline contrast, distinct selection handles,
+loop-badge overlap and offscreen cursor hiding. No Release build or separate
+native-window visual inspection was run.
+
+## Playhead smoothness follow-up
+
+Done: playback display updates target 60 Hz while playing, with idle updates at
+10 Hz. The static waveform artwork is cached in a CPU-backed image at the display
+pixel scale; position updates redraw only the overlays over that image.
+Geometry, source, theme, border and scale changes invalidate the artwork.
+The incremental Debug app/test build and 1,000 waveform/navigation checks passed,
+including successive marker positions and cache invalidation. Steady-state
+1280 x 300 stereo software rendering measured 0.482 ms per frame across 60
+frames, below the 16.7 ms budget. This excludes pixel checks and GPU
+synchronisation; actual client-PC or RDP display smoothness has not been observed.
+
+## Waveform menu and loop-status cleanup
+
+Done: combined/stereo display choices are in the menu bar's new View
+menu, with a tick marking the current choice and Alt+V access. The
+transport dropdown and redundant waveform loop badge are removed. The session's view
+preference, mono behaviour, selection, zoom, playback and Loop control are unchanged.
+Loop mode remains visible in the transport status.
+The incremental Debug app/test build and 928 focused waveform/menu/rendering
+checks passed, covering menu ticks and routing, preserved navigation and view
+preference, transport fit and identical waveform rendering when looping is
+toggled. No Release build or separate native-window visual inspection was run.
 
 ## M0: first window
 
@@ -174,7 +225,7 @@ region while playing restarts at its start. A Loop toggle (button or L) loops th
 region, or the whole sample without one. It defaults off, persists across samples
 in the session and toggles without restarting playback. Loops wrap gaplessly; the
 loop start is held in a small in-memory buffer so wrapping does not depend on
-read-ahead. A waveform badge and the position text show the loop mode.
+read-ahead. The Loop button and transport position text show the loop mode.
 
 The incremental Debug build, the hardware-independent test suite with new
 region/loop transport and selection cases, and an app launch/close smoke check
@@ -237,7 +288,7 @@ whether exporting the whole sample or just a selection.
 | E1.2 | Peak normalisation to a chosen dBFS target and reverse | Done | E1.1 |
 | E1.3 | Fade in and fade out, with explicit fade shapes | Done | E1.1 |
 | E1.4 | Export sample-rate, channel and bit-depth conversions | Planned | E1.1 |
-| E1.5 | Crop/remove, sample-level zoom and zero-crossing snap | Planned | E1.1 |
+| E1.5 | Crop to selection; remove, sample-level zoom and zero-crossing snap deferred | Done: crop only; other tools deferred | E1.1 |
 
 Gain is included in E1.1 at the user's request so the edit-session foundation is
 usable end to end, rather than exposing undo/redo without any audio operation.
@@ -300,7 +351,8 @@ leases, control routing and preserved waveform space. The Debug window opened,
 responded and closed cleanly. Native export/confirmation dialogs and audible
 edited playback were not exercised. No Release build or full suite was run.
 
-Existing overview zoom/pan remains unchanged. E1.5 adds editing-focused precision.
+Existing overview zoom/pan remains unchanged. E1.5 crop is implemented; its
+editing-focused zoom and zero-crossing tools remain deferred.
 E1.4 must define mono mixing/channel extraction, dithering, resampling quality,
 anti-alias filtering, the lowest supported rate and frame-position mapping.
 E1.3 fade policies are defined below.
@@ -371,8 +423,59 @@ export coordinates, invalid input, changed sources, cancellation and stale
 completion. The compact dialogs were exercised in process, including Apply,
 Cancel, shape memory, command enablement and changed-target rejection. Native
 export/confirmation dialogs and audible edited playback were not retested.
-No Release build or full suite was run. Conversion, crop, sample-level zoom and
-catalogue work remain out of scope.
+No Release build or full suite was run for E1.3. Crop was added separately below;
+conversion, sample-level zoom, zero-crossing and catalogue work remain deferred.
+
+### E1.5: crop to selection only
+
+Done. **Sample > Crop to selection** requires a non-empty selection,
+keeps [startFrame, endFrame) and discards audio outside it from the working
+sample. Retained audio starts at frame zero and keeps its rate, channels and
+encoding. A whole-sample selection is a no-op that retains redo history.
+
+It uses the existing bounded background rendering, 32-operation history, audition
+leases and safe new-WAV export. Crops compose with earlier and later edits,
+including repeated crops, while preserving exact unscaled integer audio.
+Undo/redo restores the corresponding duration; failed/cancelled work preserves
+the committed audio, duration and history.
+
+Playback stops and rewinds before editing. On a successful duration change,
+clear the selection and fit the waveform. Apply the same reset when undo/redo
+changes duration, keeping the Loop toggle unchanged.
+Remove-selection, sample-level zoom, zero-crossing snap, format conversions and
+catalogue work remain deferred. Do not implement them with crop.
+The incremental Debug app/test build, 1,726 edit-session checks and 956
+waveform/menu/navigation checks passed. These cover cross-block stereo crops,
+single-frame PCM export, mixed and repeated edits, exact PCM32 values,
+original-byte preservation, shortened preview/waveform lengths, undo/redo and
+export revisions, invalid ranges, history limits, cancellation/stale completion,
+menu gating and duration-change navigation reset. No Release build, audio-device
+check or separate native-window inspection was run.
+
+### Sample-cleaning follow-up
+
+Done: **Trim silence...**, **Remove DC offset** and **Invert polarity** in
+the Sample menu, using the existing background jobs, history and safe export.
+Trim silence always targets the whole current edited sample, ignoring selection.
+Its Apply/Cancel dialog offers -120 to 0 dBFS (default -60) and 0 to 1000 ms
+padding (default 0). A frame is retained if either channel exceeds the threshold.
+Keep padding at both ends; audio entirely below threshold is an explicit no-op.
+Duration changes use the crop navigation reset.
+
+DC removal measures the current selection (or whole sample) independently for
+each channel and subtracts that channel's mean, clipping changed audio at full
+scale. Zero-offset channels stay unchanged. Polarity inversion negates sample
+values in the selection or whole sample, preserving float headroom; PCM export
+clips the unrepresentable positive counterpart of the minimum negative integer.
+Zero DC and no-op trims retain redo history. All three operations must compose
+with gain, fades, reverse and crop, preserving source validation and leases.
+The incremental Debug app/test build, 1,956 edit-session checks and 996
+waveform/menu/dialog checks passed. Cases cover independent channel means,
+selected and whole edits, linked stereo trim boundaries/padding, already-trimmed
+and all-below-threshold no-ops, PCM32 low bits and minimum-value polarity export,
+floating-point headroom, mixed crop/reverse/DC/polarity ordering, history limits,
+cancellation/stale completion, trim Apply/Cancel and changed-audition guards.
+No Release build, audio-device check or separate native-window inspection was run.
 
 ### Editing/browser follow-up: export refresh and Escape
 
@@ -394,7 +497,7 @@ background export completion was checked through the layout and browser,
 including reordered rows, metadata, retained edit history, failures and
 exports elsewhere. Refresh checks cover selection changes during scanning,
 removed selected files and stale scans after navigation. Selection reset keeps
-the waveform viewport and updates region controls and loop badges.
+the waveform viewport and updates region controls and loop status.
 Native export dialogs and audible playback were not retested. No Release build
 or full suite was run.
 
@@ -437,7 +540,8 @@ opened-path and subfolder-navigation acceptance criteria. Base waveform renderin
 and navigation are implemented; E1.1 adds the first editing controls.
 M2.2 region selection, selection audition and whole-sample/selection looping are implemented.
 E1.1/E1.2 editing/history/export commands use the Sample menu; E1.3 adds fade
-dialogs there. Crop and conversion tools remain deferred.
+dialogs there and E1.5 adds crop to selection. Conversion and remaining precision
+tools stay deferred.
 The new layout is built in Debug; no Release rebuild or full UI validation suite
 is required for this iteration.
 
@@ -451,7 +555,7 @@ is required for this iteration.
 | Preview | WASAPI play/stop/seek, keyboard audition, safe source switching and whole-sample/selection looping now; device/volume controls later | In progress |
 | Waveforms | Session-cached overview, zoom/pan and playback cursor implemented; persistent summaries and sample-level detail later | In progress |
 | Regions | 64-bit frame selection, audition and loop implemented (M2.2); named regions in E2; export in E1 | In progress |
-| Audio editing | Gain, peak normalise, reverse, shaped fades, working-session audition/history and format-preserving new-WAV export; crop and precision tools later | Implemented (E1.1-E1.3); further steps planned |
+| Audio editing | Gain, peak normalise, reverse, shaped fades, crop, silence trim, DC removal, polarity inversion, audition/history and safe new-WAV export | Implemented; conversions and remaining precision tools deferred |
 | Export conversions | Sample rate, stereo-to-mono/channel extraction, bit depth and dithering | Planned (E1.4) |
 | Curation | Bulk tags, ratings, favourites, notes and collections without copying files | Planned (deferred E2) |
 | File operations | Copy/move/rename (M3) removed; not scheduled | Withdrawn |
@@ -473,7 +577,7 @@ do not create empty frameworks in M0.
 | Catalogue (E2) | SQLite schema, FTS5 search, metadata, stable IDs and user curation |
 | Indexer (E2) | Filesystem discovery, reconciliation and background analysis |
 | Preview engine | Playback, resampling, output selection and bounded region transport |
-| Edit session (E1.1-E1.3) | Bounded audio-edit history, background analysis/rendering and safe WAV export |
+| Edit session (E1.1-E1.3 and E1.5 crop) | Bounded audio-edit history, timeline mapping, background analysis/rendering and safe WAV export |
 | Sample sources/cache | Resolve local files and ZIP entries to playable files; own temporary cache lifetimes |
 
 Keep the database local even when samples are on network storage. Use short

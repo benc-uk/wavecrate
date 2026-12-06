@@ -262,6 +262,313 @@ public:
         }
         unchanged(stereo, originalStereo);
 
+        beginTest("Crop retains selected stereo frames across blocks, with undo, redo and shortened audition");
+        {
+            EditSession session;
+            if (!load(session, stereo))
+                return;
+            session.cropToSelection({ 4088, 8204 });
+            if (!ready(session))
+                return;
+            const auto cropped = session.getSnapshot();
+            expectEquals(cropped.totalFrames, static_cast<juce::int64>(4116));
+            expect(cropped.hasEdits && cropped.canUndo && !cropped.canRedo && cropped.needsExport);
+            audio(cropped.auditionFile, 2, 4116, 32, true, [&](int channel, int frame)
+            {
+                return stereoValue(channel, frame + 4088);
+            }, 44100);
+            const auto exported = files.file("crop-stereo.wav");
+            session.exportTo(exported);
+            if (!ready(session))
+                return;
+            audio(exported, 2, 4116, 32, true, [&](int channel, int frame)
+            {
+                return stereoValue(channel, frame + 4088);
+            }, 44100);
+            expect(!session.getSnapshot().needsExport);
+
+            AudioPreview preview;
+            WaveformData waveform;
+            preview.setLoopEnabled(true);
+            preview.loadFile(cropped.auditionFile, cropped.auditionLease);
+            waveform.loadFile(cropped.auditionFile, cropped.auditionLease);
+            expect(waitForEdit([&]
+            {
+                return preview.getSnapshot().state != AudioPreview::State::loading
+                    && waveform.getSnapshot().state != WaveformData::State::loading;
+            }));
+            expect(preview.getSnapshot().state == AudioPreview::State::ready);
+            expectEquals(preview.getSnapshot().totalFrames, static_cast<juce::int64>(4116));
+            expectWithinAbsoluteError(preview.getSnapshot().durationSeconds, 4116.0 / 44100.0, 0.0000001);
+            expectEquals(preview.getSnapshot().positionSeconds, 0.0);
+            expect(preview.getSnapshot().loopEnabled);
+            expect(waveform.getSnapshot().summary != nullptr);
+            if (waveform.getSnapshot().summary)
+                expectEquals(waveform.getSnapshot().summary->totalFrames, static_cast<juce::int64>(4116));
+
+            session.undo();
+            if (!ready(session))
+                return;
+            expectEquals(session.getSnapshot().totalFrames, static_cast<juce::int64>(9003));
+            expect(session.getSnapshot().auditionFile == stereo && session.getSnapshot().canRedo);
+            session.cropToSelection({ 0, 9003 });
+            expect(session.getSnapshot().canRedo && !session.getSnapshot().hasEdits,
+                   "Cropping the whole sample must retain redo history");
+            session.redo();
+            if (!ready(session))
+                return;
+            expectEquals(session.getSnapshot().totalFrames, static_cast<juce::int64>(4116));
+            expect(!session.getSnapshot().needsExport, "Redo must retain the previously exported crop revision");
+            session.discard();
+            if (!ready(session))
+                return;
+            expectEquals(session.getSnapshot().totalFrames, static_cast<juce::int64>(9003));
+            expect(!session.getSnapshot().hasEdits && !session.getSnapshot().canRedo);
+            unchanged(stereo, originalStereo);
+        }
+
+        beginTest("Crop supports a single retained PCM frame and preserves the source format");
+        {
+            const auto source = files.file("crop-pcm8-source.wav");
+            expect(files.write(source, 1, 9, 8, false, [](int, int frame) { return static_cast<float>(frame) / 16.0f; }));
+            EditSession session;
+            if (!load(session, source))
+                return;
+            session.cropToSelection({ 8, 9 });
+            if (!ready(session))
+                return;
+            expectEquals(session.getSnapshot().totalFrames, static_cast<juce::int64>(1));
+            expectEquals(session.getSnapshot().bitDepth, 8u);
+            const auto destination = files.file("crop-pcm8-one-frame.wav");
+            session.exportTo(destination);
+            if (!ready(session))
+                return;
+            audio(destination, 1, 1, 8, false, [](int, int) { return 0.5f; });
+        }
+
+        beginTest("Nested crops use edited coordinates when mixed with gain, reverse, fades and normalisation");
+        {
+            const auto source = files.file("crop-mixed-source.wav");
+            expect(files.write(source, 1, 24, 32, true, [](int, int frame)
+            {
+                return static_cast<float>(frame + 1) / 32.0f;
+            }));
+            std::vector<float> expected(24);
+            for (int frame = 0; frame < 24; ++frame)
+                expected[static_cast<std::size_t>(frame)] = static_cast<float>(frame + 1) / 32.0f;
+            EditSession session;
+            if (!load(session, source))
+                return;
+            session.applyGain({ 4, 20 }, -doubleGainDb);
+            if (!ready(session))
+                return;
+            for (std::size_t frame = 4; frame < 20; ++frame)
+                expected[frame] *= 0.5f;
+            session.applyReverse({ 2, 22 });
+            if (!ready(session))
+                return;
+            std::reverse(expected.begin() + 2, expected.begin() + 22);
+            session.cropToSelection({ 3, 19 });
+            if (!ready(session))
+                return;
+            expected = std::vector<float>(expected.begin() + 3, expected.begin() + 19);
+            session.applyFade({ 1, 15 }, EditSession::FadeDirection::out, EditSession::FadeShape::equalPower);
+            if (!ready(session))
+                return;
+            for (std::size_t frame = 1; frame < 15; ++frame)
+                expected[frame] *= static_cast<float>(std::sin(juce::MathConstants<double>::halfPi
+                    * (1.0 - static_cast<double>(frame - 1) / 13.0)));
+            session.cropToSelection({ 2, 14 });
+            if (!ready(session))
+                return;
+            expected = std::vector<float>(expected.begin() + 2, expected.begin() + 14);
+            const auto beforeNormalise = expected;
+            session.normalisePeak({ 2, 10 }, -doubleGainDb);
+            if (!ready(session))
+                return;
+            const auto peak = *std::max_element(expected.begin() + 2, expected.begin() + 10);
+            for (std::size_t frame = 2; frame < 10; ++frame)
+                expected[frame] *= 0.5f / peak;
+            session.applyReverse({});
+            if (!ready(session))
+                return;
+            std::reverse(expected.begin(), expected.end());
+            expectEquals(session.getSnapshot().totalFrames, static_cast<juce::int64>(12));
+            audio(session.getSnapshot().auditionFile, 1, 12, 32, true,
+                  [&](int, int frame) { return expected[static_cast<std::size_t>(frame)]; });
+            const auto destination = files.file("crop-mixed-selection.wav");
+            session.exportTo(destination, { 1, 11 });
+            if (!ready(session))
+                return;
+            audio(destination, 1, 10, 32, true,
+                  [&](int, int frame) { return expected[static_cast<std::size_t>(frame + 1)]; });
+            session.undo();
+            if (!ready(session))
+                return;
+            session.undo();
+            if (!ready(session))
+                return;
+            audio(session.getSnapshot().auditionFile, 1, 12, 32, true,
+                  [&](int, int frame) { return beforeNormalise[static_cast<std::size_t>(frame)]; });
+        }
+
+        beginTest("DC removal measures each edited channel and composes with reverse, crop and selected polarity");
+        {
+            const auto source = files.file("dc-stereo.wav");
+            const auto value = [](int channel, int frame)
+            {
+                const auto sign = frame % 2 == 0 ? 1.0f : -1.0f;
+                return channel == 0 ? 0.25f + sign * 0.125f : -0.375f + sign * 0.25f;
+            };
+            expect(files.write(source, 2, 8204, 32, true, value));
+            EditSession session;
+            if (!load(session, source))
+                return;
+            session.applyReverse({ 4000, 8204 });
+            if (!ready(session))
+                return;
+            session.removeDcOffset({ 4088, 8200 });
+            if (!ready(session))
+                return;
+            const auto cleaned = [&](int channel, int frame)
+            {
+                const auto mapped = frame >= 4000 ? 12203 - frame : frame;
+                const auto bias = channel == 0 ? 0.25f : -0.375f;
+                return value(channel, mapped) - (frame >= 4088 && frame < 8200 ? bias : 0.0f);
+            };
+            audio(session.getSnapshot().auditionFile, 2, 8204, 32, true, cleaned);
+            session.cropToSelection({ 4000, 8204 });
+            if (!ready(session))
+                return;
+            session.invertPolarity({ 1, 4203 });
+            if (!ready(session))
+                return;
+            const auto destination = files.file("dc-crop-polarity.wav");
+            session.exportTo(destination);
+            if (!ready(session))
+                return;
+            audio(destination, 2, 4204, 32, true, [&](int channel, int frame)
+            {
+                return cleaned(channel, frame + 4000) * (frame >= 1 && frame < 4203 ? -1.0f : 1.0f);
+            });
+            session.undo();
+            if (!ready(session))
+                return;
+            session.undo();
+            if (!ready(session))
+                return;
+            audio(session.getSnapshot().auditionFile, 2, 8204, 32, true, cleaned);
+        }
+
+        beginTest("Silence trim retains both channels, padding and exact bounds across blocks");
+        {
+            const auto source = files.file("trim-stereo.wav");
+            const auto value = [](int channel, int frame)
+            {
+                if (channel == 0 && frame >= 4091 && frame < 4103)
+                    return 0.5f;
+                if (channel == 1 && frame >= 8194 && frame < 8196)
+                    return -0.25f;
+                return 0.0005f;
+            };
+            expect(files.write(source, 2, 9004, 32, true, value));
+            juce::MemoryBlock original;
+            expect(source.loadFileAsData(original));
+            EditSession session;
+            if (!load(session, source))
+                return;
+            session.trimSilence(-60.0, 1.0);
+            if (!ready(session))
+                return;
+            const auto trimmed = session.getSnapshot();
+            expectEquals(trimmed.totalFrames, static_cast<juce::int64>(4201));
+            audio(trimmed.auditionFile, 2, 4201, 32, true,
+                  [&](int channel, int frame) { return value(channel, frame + 4043); });
+            const auto destination = files.file("trim-padded.wav");
+            session.exportTo(destination);
+            if (!ready(session))
+                return;
+            audio(destination, 2, 4201, 32, true,
+                  [&](int channel, int frame) { return value(channel, frame + 4043); });
+            session.trimSilence(-60.0, 1.0);
+            if (!ready(session))
+                return;
+            expect(session.getSnapshot().auditionFile == trimmed.auditionFile && !session.getSnapshot().needsExport,
+                   "A repeat trim with the same padding must be a no-op");
+            session.undo();
+            if (!ready(session))
+                return;
+            session.trimSilence(0.0, 0.0);
+            if (!ready(session))
+                return;
+            expect(session.getSnapshot().canRedo && session.getSnapshot().auditionFile == source,
+                   "No audio above the threshold must preserve the whole sample and redo");
+            session.trimSilence(-60.0, 0.0);
+            if (!ready(session))
+                return;
+            expectEquals(session.getSnapshot().totalFrames, static_cast<juce::int64>(4105));
+            expect(!session.getSnapshot().canRedo && session.getSnapshot().needsExport);
+            audio(session.getSnapshot().auditionFile, 2, 4105, 32, true,
+                  [&](int channel, int frame) { return value(channel, frame + 4091); });
+            unchanged(source, original);
+        }
+
+        beginTest("Cleaning no-ops preserve history and trim analyses use current edited audio");
+        {
+            const auto source = files.file("cleaning-biased.wav");
+            const auto value = [](int, int frame)
+            {
+                return 0.25f + (frame >= 8 && frame < 16 ? (frame % 2 == 0 ? 0.125f : -0.125f) : 0.0f);
+            };
+            expect(files.write(source, 1, 24, 32, true, value));
+            EditSession session;
+            if (!load(session, source))
+                return;
+            session.removeDcOffset();
+            if (!ready(session))
+                return;
+            session.invertPolarity();
+            if (!ready(session))
+                return;
+            session.trimSilence(-60.0, 0.0);
+            if (!ready(session))
+                return;
+            expectEquals(session.getSnapshot().totalFrames, static_cast<juce::int64>(8));
+            const auto destination = files.file("cleaned-trim.wav");
+            session.exportTo(destination);
+            if (!ready(session))
+                return;
+            audio(destination, 1, 8, 32, true, [&](int channel, int frame) { return -(value(channel, frame + 8) - 0.25f); });
+            session.undo();
+            if (!ready(session))
+                return;
+            session.removeDcOffset();
+            if (!ready(session))
+                return;
+            expect(session.getSnapshot().canRedo, "Zero DC must not discard the trim redo branch");
+            const auto silent = files.file("cleaning-silent.wav");
+            expect(files.write(silent, 1, 16, 16, false, [](int, int) { return 0.0f; }));
+            if (!load(session, silent))
+                return;
+            session.trimSilence(-60.0, 0.0);
+            if (!ready(session))
+                return;
+            session.removeDcOffset();
+            if (!ready(session))
+                return;
+            expect(session.getSnapshot().auditionFile == silent && !session.getSnapshot().hasEdits
+                   && session.getSnapshot().totalFrames == 16 && session.getSnapshot().message.isNotEmpty());
+            const auto overScale = files.file("polarity-float-headroom.wav");
+            expect(files.write(overScale, 1, 2, 32, true, [](int, int frame) { return frame == 0 ? 1.25f : -1.5f; }));
+            if (!load(session, overScale))
+                return;
+            session.invertPolarity();
+            if (!ready(session))
+                return;
+            audio(session.getSnapshot().auditionFile, 1, 2, 32, true,
+                  [](int, int frame) { return frame == 0 ? -1.25f : 1.5f; });
+        }
+
         beginTest("Each operation clips before the next, saved revisions survive undo and branches do not alias");
         const auto mono = files.file("mono.wav");
         const auto monoValue = [](int, int frame) { return frame % 2 == 0 ? 0.75f : -0.75f; };
@@ -333,6 +640,31 @@ public:
                    && session.getSnapshot().message.contains("32"));
             expect(session.getSnapshot().auditionFile == snapshot.auditionFile,
                    "The history limit must preserve the committed audition");
+            session.invertPolarity();
+            expect(session.getSnapshot().state == EditSession::State::error
+                   && session.getSnapshot().message.contains("32"));
+            session.removeDcOffset();
+            expect(waitForEdit([&] { return session.getSnapshot().state == EditSession::State::error; }));
+            expect(session.getSnapshot().message.contains("32"));
+            session.removeDcOffset({ 0, 16 });
+            if (!ready(session))
+                return;
+            expect(session.getSnapshot().auditionFile == snapshot.auditionFile,
+                   "Zero DC must stay a no-op at the history limit");
+            session.trimSilence(-60.0, 0.0);
+            if (!ready(session))
+                return;
+            expect(session.getSnapshot().auditionFile == snapshot.auditionFile,
+                   "A no-op trim must succeed at the history limit");
+            session.cropToSelection({ 1, 16 });
+            expect(session.getSnapshot().state == EditSession::State::error
+                   && session.getSnapshot().message.contains("32")
+                   && session.getSnapshot().auditionFile == snapshot.auditionFile);
+            session.cropToSelection({ 0, 17 });
+            expect(session.getSnapshot().state == EditSession::State::ready
+                   && session.getSnapshot().auditionFile == snapshot.auditionFile
+                   && session.getSnapshot().message.contains("whole sample"),
+                   "A whole-sample crop must be a no-op even at the history limit");
             session.applyReverse({});
             expect(session.getSnapshot().state == EditSession::State::error
                    && session.getSnapshot().message.contains("32")
@@ -985,6 +1317,96 @@ public:
             unchanged(precise, original);
         }
 
+        beginTest("Polarity export preserves PCM32 low bits and handles the minimum integer without overflow");
+        {
+            const auto source = files.file("polarity-pcm32.wav");
+            const std::vector<int> values { std::numeric_limits<int>::min(), std::numeric_limits<int>::max(),
+                                           1073741825, -536870919, 1, -1, 0, 123456789 };
+            expect(files.write(source, 1, 8, 32, false, [](int, int) { return 0.0f; }));
+            {
+                auto stream = source.createOutputStream();
+                expect(stream != nullptr);
+                if (stream == nullptr)
+                    return;
+                expect(stream->setPosition(44));
+                for (const auto value : values)
+                    expect(stream->writeInt(value));
+                stream->flush();
+                expect(stream->getStatus().wasOk());
+            }
+            EditSession session;
+            if (!load(session, source))
+                return;
+            session.invertPolarity();
+            if (!ready(session))
+                return;
+            auto inverted = values;
+            for (auto& value : inverted)
+                value = value == std::numeric_limits<int>::min() ? std::numeric_limits<int>::max() : -value;
+            const auto destination = files.file("polarity-pcm32-inverted.wav");
+            session.exportTo(destination);
+            if (!ready(session))
+                return;
+            pcm32(destination, inverted);
+            session.invertPolarity();
+            if (!ready(session))
+                return;
+            const auto restored = files.file("polarity-pcm32-restored.wav");
+            session.exportTo(restored);
+            if (!ready(session))
+                return;
+            pcm32(restored, values);
+        }
+
+        beginTest("Repeated crops and reverses preserve exact PCM32 values and undo restores earlier lengths");
+        {
+            juce::MemoryBlock original;
+            expect(precise.loadFileAsData(original));
+            EditSession session;
+            if (!load(session, precise))
+                return;
+            auto expected = std::vector<int>(preciseValues.begin(), preciseValues.end());
+            session.applyReverse({});
+            if (!ready(session))
+                return;
+            std::reverse(expected.begin(), expected.end());
+            session.cropToSelection({ 2, 7 });
+            if (!ready(session))
+                return;
+            expected = std::vector<int>(expected.begin() + 2, expected.begin() + 7);
+            session.applyReverse({ 1, 5 });
+            if (!ready(session))
+                return;
+            std::reverse(expected.begin() + 1, expected.end());
+            const auto beforeSecondCrop = expected;
+            session.cropToSelection({ 1, 4 });
+            if (!ready(session))
+                return;
+            expected = std::vector<int>(expected.begin() + 1, expected.begin() + 4);
+            const auto destination = files.file("crop-precise-pcm32.wav");
+            session.exportTo(destination);
+            if (!ready(session))
+                return;
+            pcm32(destination, expected);
+            session.undo();
+            if (!ready(session))
+                return;
+            expectEquals(session.getSnapshot().totalFrames, static_cast<juce::int64>(5));
+            session.cropToSelection({ 0, 5 });
+            expect(session.getSnapshot().canRedo, "A no-op crop must not discard a redo branch");
+            const auto restored = files.file("crop-precise-restored.wav");
+            session.exportTo(restored);
+            if (!ready(session))
+                return;
+            pcm32(restored, beforeSecondCrop);
+            session.cropToSelection({ 0, 2 });
+            if (!ready(session))
+                return;
+            expect(!session.getSnapshot().canRedo && session.getSnapshot().needsExport,
+                   "A new crop must replace the redo branch with a new export revision");
+            unchanged(precise, original);
+        }
+
         beginTest("Reverse export preserves PCM32 low bits, including after selected gains move frames");
         {
             EditSession session;
@@ -1149,6 +1571,17 @@ public:
             rejected([&] { session.normalisePeak({ 0, 9004 }, -1.0); });
             rejected([&] { session.applyReverse({ -1, 3 }); });
             rejected([&] { session.applyReverse({ 0, 9004 }); });
+            rejected([&] { session.cropToSelection({}); });
+            rejected([&] { session.cropToSelection({ 3, 3 }); });
+            rejected([&] { session.cropToSelection({ -1, 3 }); });
+            rejected([&] { session.cropToSelection({ 0, 9004 }); });
+            rejected([&] { session.removeDcOffset({ -1, 3 }); });
+            rejected([&] { session.invertPolarity({ 0, 9004 }); });
+            rejected([&] { session.trimSilence(std::numeric_limits<double>::quiet_NaN(), 0.0); });
+            rejected([&] { session.trimSilence(-120.1, 0.0); });
+            rejected([&] { session.trimSilence(-60.0, -1.0); });
+            rejected([&] { session.trimSilence(-60.0, 1000.1); });
+            rejected([&] { session.trimSilence(-60.0, std::numeric_limits<double>::infinity()); });
             rejected([&]
             {
                 session.applyFade({}, static_cast<EditSession::FadeDirection>(-1), EditSession::FadeShape::linear);
@@ -1429,22 +1862,31 @@ public:
             session.applyGain({}, 3.0);
             session.cancel();
             expect(session.getSnapshot().auditionFile == before.auditionFile);
-            for (const auto operation : { 0, 1, 2 })
+            for (const auto operation : { 0, 1, 2, 3, 4, 5, 6 })
             {
                 if (operation == 0)
                     session.normalisePeak({}, -1.0);
                 else if (operation == 1)
                     session.applyReverse({});
-                else
+                else if (operation == 2)
                     session.applyFade({}, EditSession::FadeDirection::out, EditSession::FadeShape::equalPower);
+                else if (operation == 3)
+                    session.cropToSelection({ 4090, 1999990 });
+                else if (operation == 4)
+                    session.removeDcOffset();
+                else if (operation == 5)
+                    session.trimSilence(-60.0, 0.0);
+                else
+                    session.invertPolarity();
 
                 session.cancel();
                 const auto cancelled = session.getSnapshot();
                 expect(cancelled.state == EditSession::State::ready
                        && cancelled.auditionFile == before.auditionFile
                        && cancelled.canUndo == before.canUndo && cancelled.canRedo == before.canRedo
+                       && cancelled.totalFrames == before.totalFrames
                        && cancelled.needsExport == before.needsExport && cancelled.lastExport == before.lastExport,
-                       "Cancelling peak analysis, reverse or fade must retain the committed audition and history");
+                       "Cancelling an audio edit or cleaning analysis must retain the committed audition, length and history");
             }
             session.applyReverse({});
             if (!ready(session))
@@ -1473,7 +1915,7 @@ public:
                    && cancelledFade.needsExport == withRedo.needsExport
                    && cancelledFade.lastExport == withRedo.lastExport,
                    "Cancelling a fade must not drop a redo branch or change the export revision");
-            for (const auto operation : { 0, 1, 2 })
+            for (const auto operation : { 0, 1, 2, 3, 4, 5, 6 })
             {
                 if (!load(session, large))
                     return;
@@ -1482,8 +1924,16 @@ public:
                     session.normalisePeak({}, -1.0);
                 else if (operation == 1)
                     session.applyReverse({});
-                else
+                else if (operation == 2)
                     session.applyFade({}, EditSession::FadeDirection::out, EditSession::FadeShape::equalPower);
+                else if (operation == 3)
+                    session.cropToSelection({ 1, 1999990 });
+                else if (operation == 4)
+                    session.removeDcOffset();
+                else if (operation == 5)
+                    session.trimSilence(-60.0, 0.0);
+                else
+                    session.invertPolarity();
 
                 session.loadFile(mono);
                 if (!ready(session))
@@ -1493,7 +1943,7 @@ public:
                 expect(replaced.source == mono && replaced.auditionFile == mono
                        && replaced.totalFrames == 17 && !replaced.hasEdits
                        && !replaced.canUndo && !replaced.canRedo && !replaced.needsExport,
-                       "Stale peak/reverse/fade completions must never publish after changing samples");
+                       "Stale edit or cleaning completions must never publish after changing samples");
             }
             if (!load(session, large))
                 return;

@@ -15,6 +15,7 @@ public:
 
     void setWaveform(const WaveformData::Snapshot& snapshot, bool preserveNavigation = false);
     void setChannelDisplayMode(ChannelDisplayMode mode);
+    ChannelDisplayMode getChannelDisplayMode() const;
     void setPlaybackPosition(double seconds);
     void zoomIn();
     void zoomOut();
@@ -29,7 +30,6 @@ public:
     void setSelection(juce::Range<juce::int64> frames);
     void clearSelection();
     juce::Range<juce::int64> getSelection() const;
-    void setLoopEnabled(bool shouldLoop);
     void paint(juce::Graphics& graphics) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent& event) override;

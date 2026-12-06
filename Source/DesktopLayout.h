@@ -18,6 +18,7 @@ public:
     SampleBrowser& getSamples();
     void showFolderChooser();
     void showSampleMenu();
+    void showViewMenu();
     bool folderBrowserHasFocus() const;
     bool zoomToSelection();
     void clearSelection();
@@ -35,6 +36,10 @@ public:
     std::function<void(double)> onGainRequested;
     std::function<void(double)> onNormaliseRequested;
     std::function<void()> onReverseRequested;
+    std::function<void()> onCropRequested;
+    std::function<void(double, double)> onTrimSilenceRequested;
+    std::function<void()> onRemoveDcOffsetRequested;
+    std::function<void()> onInvertPolarityRequested;
     std::function<void(EditSession::FadeDirection, EditSession::FadeShape)> onFadeRequested;
     std::function<void()> onUndoRequested;
     std::function<void()> onRedoRequested;

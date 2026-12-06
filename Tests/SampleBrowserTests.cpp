@@ -113,6 +113,8 @@ public:
                 return;
 
             expectEquals(browser.getNumFiles(), 93);
+            expect(table->getRowHeight() >= 30, "Sample rows must leave space around the larger text");
+            expect(table->getHeaderHeight() >= 30);
             auto& header = table->getHeader();
             expectEquals(header.getNumColumns(true), 6);
             const juce::StringArray titles { "Name", "Duration", "Size", "Channels", "Sample rate", "Bitrate" };
@@ -121,6 +123,10 @@ public:
             {
                 expectEquals(header.getColumnName(column), titles[column - 1]);
                 expectEquals(header.getColumnIdOfIndex(column - 1, true), column);
+                const juce::Font heading(juce::FontOptions(16.0f, juce::Font::bold));
+                expect(header.getColumnWidth(column) >= juce::GlyphArrangement::getStringWidth(
+                           heading, titles[column - 1]) + 16.0f,
+                       "Default column widths must fit the larger headings");
             }
 
             header.setColumnWidth(1, 260);

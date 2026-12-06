@@ -1,4 +1,5 @@
 #include "SampleBrowser.h"
+#include "UiMetrics.h"
 #include "SampleDetails.h"
 #include "ValidatedWavReader.h"
 
@@ -349,27 +350,28 @@ struct SampleBrowser::Impl final : juce::TableListBoxModel, private juce::Timer
         : owner(browser), list(*this), tooltip(&browser)
     {
         statusLabel.setName("Folder status");
-        statusLabel.setFont(juce::FontOptions(12.0f));
+        statusLabel.setFont(juce::FontOptions(ui::secondaryTextSize));
+        statusLabel.setMinimumHorizontalScale(1.0f);
         setStatus("Open a folder to browse WAV files.");
         owner.addAndMakeVisible(statusLabel);
 
         list.setTitle("WAV sample list");
         list.setDescription("Select a WAV file. Space toggles preview, Enter plays, Escape stops.");
         list.setMultipleSelectionEnabled(false);
-        list.setRowHeight(24);
+        list.setRowHeight(ui::rowHeight);
         list.setWantsKeyboardFocus(true);
         list.setOutlineThickness(0);
-        list.setHeaderHeight(24);
+        list.setHeaderHeight(ui::rowHeight);
         list.setAutoSizeMenuOptionShown(false);
         const auto columnFlags = juce::TableHeaderComponent::visible
                                | juce::TableHeaderComponent::resizable;
         auto& header = list.getHeader();
-        header.addColumn("Name", 1, 220, 100, 1600, columnFlags);
-        header.addColumn("Duration", 2, 88, 76, 300, columnFlags);
-        header.addColumn("Size", 3, 82, 64, 300, columnFlags);
-        header.addColumn("Channels", 4, 76, 70, 300, columnFlags);
-        header.addColumn("Sample rate", 5, 96, 90, 300, columnFlags);
-        header.addColumn("Bitrate", 6, 108, 90, 300, columnFlags);
+        header.addColumn("Name", 1, 260, 100, 1600, columnFlags);
+        header.addColumn("Duration", 2, 106, 96, 300, columnFlags);
+        header.addColumn("Size", 3, 98, 80, 300, columnFlags);
+        header.addColumn("Channels", 4, 98, 96, 300, columnFlags);
+        header.addColumn("Sample rate", 5, 120, 116, 300, columnFlags);
+        header.addColumn("Bitrate", 6, 128, 108, 300, columnFlags);
         owner.addAndMakeVisible(list);
         applyColours();
     }
@@ -456,7 +458,7 @@ struct SampleBrowser::Impl final : juce::TableListBoxModel, private juce::Timer
                    int width, int height, bool) override
     {
         graphics.setColour(owner.findColour(juce::ListBox::textColourId));
-        graphics.setFont(juce::FontOptions(13.0f));
+        graphics.setFont(juce::FontOptions(ui::textSize));
         graphics.drawText(cellText(row, column), 8, 0, juce::jmax(0, width - 16),
                           height, juce::Justification::centredLeft, true);
     }
@@ -705,7 +707,7 @@ struct SampleBrowser::Impl final : juce::TableListBoxModel, private juce::Timer
     void resized()
     {
         auto bounds = owner.getLocalBounds().reduced(1);
-        statusLabel.setBounds(bounds.removeFromBottom(22).reduced(5, 0));
+        statusLabel.setBounds(bounds.removeFromBottom(ui::rowHeight).reduced(5, 0));
         list.setBounds(bounds);
     }
 

@@ -16,7 +16,9 @@ and ZIP sample packs. It is a standalone application, not a DAW or plug-in.
   the user's requested scope, not later milestones automatically.
 - M2/M2.1 provide cached waveform overviews, zoom, pan and seeking. Region selection,
   looping and export remain separate milestones and must not be added unless requested.
-- E1.1-E1.3 sample editing is implemented. Remaining E1 steps and E2 (catalogue,
+- E1.1-E1.3, crop to selection from E1.5, trim silence, DC offset removal and
+  polarity inversion are implemented.
+  Remove-selection, sample-level zoom, zero-crossing snap, E1.4 conversions and E2 (catalogue,
   search, tags, collections and saved regions) are deferred. Do not implement
   them, or add catalogue groundwork, unless requested.
 - M4 uses pinned static libzip and zlib. SQLite with FTS5 is deferred to E2.

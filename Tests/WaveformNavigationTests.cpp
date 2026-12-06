@@ -73,6 +73,22 @@ bool samePixels(const juce::Image& first, const juce::Image& second)
     return true;
 }
 
+double colourContrast(juce::Colour first, juce::Colour second)
+{
+    const auto luminance = [](juce::Colour colour)
+    {
+        const auto linear = [](double value)
+        {
+            return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * linear(colour.getFloatRed()) + 0.7152 * linear(colour.getFloatGreen())
+            + 0.0722 * linear(colour.getFloatBlue());
+    };
+    const auto a = luminance(first);
+    const auto b = luminance(second);
+    return (std::max(a, b) + 0.05) / (std::min(a, b) + 0.05);
+}
+
 template <typename ComponentType>
 ComponentType* findComponent(juce::Component& root, const juce::String& name = {})
 {
@@ -637,6 +653,157 @@ public:
             expect(!hasWaveformAt(image, 29, 170));
         }
 
+        beginTest("Cool studio gradients and playhead stay distinct in light and dark themes");
+        {
+            for (const auto background : { juce::Colours::white, juce::Colour(0xff1c1c1c) })
+            {
+                WaveformView view;
+                view.setSize(500, 200);
+                view.setColour(juce::ListBox::backgroundColourId, background);
+                view.setWaveform(navigationWaveform(480000, 1000));
+                view.setPlaybackPosition(-1.0);
+                const auto unmarked = renderWaveform(view);
+                const auto upperBackground = unmarked.getPixelAt(4, 4);
+                const auto lowerBackground = unmarked.getPixelAt(4, 195);
+                expect(std::abs(upperBackground.getBrightness() - lowerBackground.getBrightness()) > 0.02f,
+                       "The background must have a subtle visible gradient");
+                const auto upperPeak = unmarked.getPixelAt(250, 60);
+                const auto centrePeak = unmarked.getPixelAt(250, 100);
+                expect(upperPeak.getGreen() > upperPeak.getRed() && upperPeak.getBlue() > upperPeak.getRed(),
+                       "The waveform must be teal/cyan rather than neutral grey");
+                expect(upperPeak != centrePeak, "The waveform fill must have its own gradient");
+                expect(colourContrast(upperPeak, unmarked.getPixelAt(4, 60)) >= 3.0,
+                       "The waveform must contrast with the background in both themes");
+
+                view.setSelection({ 120000, 360000 });
+                view.setPlaybackPosition(5.0);
+                const auto marked = renderWaveform(view);
+                const auto amber = [](juce::Colour colour)
+                {
+                    return colour.getSaturation() > 0.45f && colour.getRed() > colour.getGreen()
+                        && colour.getGreen() > colour.getBlue();
+                };
+                for (const auto y : { 40, 100 })
+                {
+                    int width = 0;
+                    for (int x = 240; x <= 260; ++x)
+                        if (amber(marked.getPixelAt(x, y)))
+                            ++width;
+                    expect(width >= 3, "The amber playhead must be at least 3 px wide over background and selected audio");
+                    expect(colourContrast(marked.getPixelAt(250, y), marked.getPixelAt(248, y)) >= 3.0,
+                           "The playhead outline must keep the marker distinct over the waveform");
+                }
+                int headWidth = 0;
+                for (int x = 240; x <= 260; ++x)
+                    if (amber(marked.getPixelAt(x, 11)))
+                        ++headWidth;
+                expect(headWidth >= 8, "The playhead must have a wider triangular head");
+                const auto handle = marked.getPixelAt(127, 13);
+                expect(handle.getBlue() > handle.getRed() && handle.getRed() > handle.getGreen(),
+                       "Selection handles must be violet, distinct from the amber playhead");
+                expect(marked.getPixelAt(127, 187) == handle,
+                       "Larger selection handles must be visible at both ends of each boundary");
+
+                view.setPlaybackPosition(440000.0 / 48000.0);
+                expect(amber(renderWaveform(view).getPixelAt(450, 25)),
+                       "The playhead must remain visible near the right edge");
+                view.zoomIn();
+                view.setPlaybackPosition(-1.0);
+                const auto withoutCursor = renderWaveform(view);
+                view.setPlaybackPosition(0.0);
+                expect(samePixels(withoutCursor, renderWaveform(view)),
+                       "An offscreen playhead must not leave a marker at the viewport edge");
+            }
+        }
+
+        beginTest("Position-only animation frames retain the waveform and track the current playback position");
+        {
+            WaveformView view;
+            view.setSize(1280, 300);
+            view.setColour(juce::ListBox::backgroundColourId, juce::Colour(0xff1c1c1c));
+            view.setWaveform(navigationWaveform(4096, 1));
+            view.setChannelDisplayMode(WaveformView::ChannelDisplayMode::separate);
+            view.setPlaybackPosition(-1.0);
+            const auto unmarked = renderWaveform(view);
+            juce::Image frame(juce::Image::RGB, view.getWidth(), view.getHeight(), true, juce::SoftwareImageType());
+            double renderMilliseconds = 0.0;
+            for (int index = 0; index < 60; ++index)
+            {
+                const auto position = 64 + index * 24;
+                view.setPlaybackPosition(static_cast<double>(position) / 48000.0);
+                const auto started = juce::Time::getMillisecondCounterHiRes();
+                {
+                    juce::Graphics graphics(frame);
+                    view.paint(graphics);
+                }
+                renderMilliseconds += juce::Time::getMillisecondCounterHiRes() - started;
+                const auto x = static_cast<int>(std::floor(10.0 + static_cast<double>(position) / 4096.0 * 1260.0));
+                const auto cursor = frame.getPixelAt(x, 20);
+                expect(cursor.getRed() > cursor.getGreen() && cursor.getGreen() > cursor.getBlue(),
+                       "Every animation frame must draw the playhead at the actual transport position");
+                expect(frame.getPixelAt(1100, 100) == unmarked.getPixelAt(1100, 100),
+                       "Moving the playhead must not change the waveform artwork");
+            }
+            logMessage("1280 x 300 stereo software rendering: " + juce::String(renderMilliseconds / 60.0, 3)
+                       + " ms/frame (60 frames, excluding pixel checks and GPU synchronisation).");
+        }
+
+        beginTest("Static waveform artwork refreshes after geometry, source and theme changes");
+        {
+            WaveformView view;
+            auto snapshot = opposingWaveform();
+            auto size = juce::Point<int>(500, 200);
+            auto background = juce::Colours::white;
+            auto border = juce::Colours::white;
+            auto mode = WaveformView::ChannelDisplayMode::combined;
+            bool zoomed = false;
+            const auto configure = [&](WaveformView& target)
+            {
+                target.setSize(size.x, size.y);
+                target.setColour(juce::ListBox::backgroundColourId, background);
+                target.setColour(juce::ListBox::outlineColourId, border);
+                target.setColour(juce::Label::textColourId, juce::Colours::black);
+                target.setWaveform(snapshot);
+                target.setChannelDisplayMode(mode);
+                if (zoomed)
+                    target.zoomIn();
+                target.setPlaybackPosition(-1.0);
+            };
+            const auto expectFreshArtwork = [&]
+            {
+                WaveformView fresh;
+                configure(fresh);
+                expect(samePixels(renderWaveform(view), renderWaveform(fresh)),
+                       "A previously painted view must match a fresh rendering after invalidation");
+            };
+            configure(view);
+            renderWaveform(view);
+            size = { 700, 240 };
+            view.setSize(size.x, size.y);
+            expectFreshArtwork();
+            background = juce::Colour(0xff1c1c1c);
+            view.setColour(juce::ListBox::backgroundColourId, background);
+            expectFreshArtwork();
+            border = juce::Colours::red;
+            view.setColour(juce::ListBox::outlineColourId, border);
+            expectFreshArtwork();
+            mode = WaveformView::ChannelDisplayMode::separate;
+            view.setChannelDisplayMode(mode);
+            expectFreshArtwork();
+            zoomed = true;
+            view.zoomIn();
+            expectFreshArtwork();
+            snapshot = navigationWaveform();
+            zoomed = false;
+            view.setWaveform(snapshot);
+            view.setPlaybackPosition(-1.0);
+            expectFreshArtwork();
+            snapshot = {};
+            snapshot.state = WaveformData::State::loading;
+            view.setWaveform(snapshot);
+            expectFreshArtwork();
+        }
+
         beginTest("Transport retains playback and selection status without repeating file metadata");
         {
             DesktopLayout layout;
@@ -683,7 +850,39 @@ public:
             expectEquals(callbacks, 0);
         }
 
-        beginTest("Clearing selection resets region controls and badges without changing waveform navigation or loop mode");
+        beginTest("Loop status stays in the transport without adding a waveform reminder");
+        {
+            DesktopLayout layout;
+            layout.setSize(1280, 800);
+            layout.updateWaveform(navigationWaveform(480000, 1000));
+            auto* view = findComponent<WaveformView>(layout);
+            auto* position = findComponent<juce::Label>(layout, "Playback position");
+            auto* loop = findComponent<juce::TextButton>(layout, "Loop");
+            expect(view != nullptr && position != nullptr && loop != nullptr);
+            if (!view || !position || !loop)
+                return;
+            AudioPreview::Snapshot preview;
+            preview.state = AudioPreview::State::ready;
+            preview.sampleRate = 48000.0;
+            preview.durationSeconds = 10.0;
+            preview.positionSeconds = 5.0;
+            for (const auto region : { juce::Range<juce::int64>(), juce::Range<juce::int64>(120000, 360000) })
+            {
+                preview.region = region;
+                preview.loopEnabled = false;
+                view->setSelection(region);
+                layout.updatePreview(preview);
+                const auto withoutLoop = renderWaveform(*view);
+                preview.loopEnabled = true;
+                layout.updatePreview(preview);
+                expect(samePixels(withoutLoop, renderWaveform(*view)),
+                       "Looping must not add a badge over either the full waveform or a selection");
+                expect(loop->getToggleState());
+                expect(position->getText().contains(region.isEmpty() ? "Loop: whole sample" : "Loop: selection"));
+            }
+        }
+
+        beginTest("Clearing selection resets region controls without changing waveform navigation or loop mode");
         {
             DesktopLayout layout;
             layout.setSize(1280, 800);
@@ -730,16 +929,18 @@ public:
             DesktopLayout layout;
             auto* position = findComponent<juce::Label>(layout, "Playback position");
             auto* view = findComponent<WaveformView>(layout);
-            expect(position != nullptr && view != nullptr);
-            if (position == nullptr || view == nullptr)
+            auto* transport = findComponent<juce::Toolbar>(layout, "Sample transport");
+            expect(position != nullptr && view != nullptr && transport != nullptr);
+            if (position == nullptr || view == nullptr || transport == nullptr)
                 return;
-            for (const auto size : { juce::Point<int>(720, 480), juce::Point<int>(1280, 800) })
+            for (const auto size : { juce::Point<int>(720, 480), juce::Point<int>(999, 600),
+                                    juce::Point<int>(1000, 600), juce::Point<int>(1280, 800) })
             {
                 layout.setSize(size.x, size.y);
                 auto* pane = view->getParentComponent();
                 expect(pane == position->getParentComponent());
                 expect(position->getY() >= view->getBottom());
-                expect(position->getY() - view->getBottom() <= 8,
+                expect(transport->getY() - view->getBottom() <= 8,
                        "Removing the details row must reclaim its space, not leave a blank strip");
                 expect(view->getHeight() >= 89, "The pane must retain its minimum waveform drawing height");
                 if (size.x == 1280)
@@ -759,9 +960,50 @@ public:
                 }
             }
             auto* pane = view->getParentComponent();
-            pane->setSize(pane->getWidth(), 145);
+            pane->setSize(720, 185);
             expectEquals(view->getHeight(), 89);
             expect(position->getY() >= view->getBottom());
+        }
+
+        beginTest("Larger transport text fits without shrinking at normal and minimum window sizes");
+        {
+            DesktopLayout layout;
+            auto* position = findComponent<juce::Label>(layout, "Playback position");
+            auto* transport = findComponent<juce::Toolbar>(layout, "Sample transport");
+            expect(position != nullptr && transport != nullptr);
+            if (!position || !transport)
+                return;
+            AudioPreview::Snapshot preview;
+            preview.state = AudioPreview::State::ready;
+            preview.sampleRate = 48000.0;
+            preview.durationSeconds = 10.0;
+            preview.region = { 48000, 96000 };
+            preview.loopEnabled = true;
+            layout.updatePreview(preview);
+            for (const auto width : { 720, 1280 })
+            {
+                layout.setSize(width, 800);
+                expect(position->getFont().getHeight() >= 16.0f);
+                expectEquals(position->getMinimumHorizontalScale(), 1.0f);
+                expect(position->getWidth() >= juce::GlyphArrangement::getStringWidth(
+                           position->getFont(), position->getText()) + 10.0f,
+                       "Selection and loop details must fit at both window sizes");
+                expect(width == 720 ? position->getY() >= transport->getBottom()
+                                    : position->getY() == transport->getY(),
+                       "Only narrow windows should put playback details on a second line");
+                for (const auto& caption : { "Open...", "Fit", "Zoom selection", "Loop" })
+                {
+                    auto* button = findComponent<juce::TextButton>(layout, caption);
+                    expect(button != nullptr);
+                    if (!button)
+                        continue;
+                    const auto font = button->getLookAndFeel().getTextButtonFont(*button, button->getHeight());
+                    expect(font.getHeight() >= 16.0f);
+                    expect(button->getHeight() >= 32);
+                    expect(button->getWidth() >= juce::GlyphArrangement::getStringWidth(font, caption) + 12.0f,
+                           juce::String(caption) + " must fit at the larger text size");
+                }
+            }
         }
 
         beginTest("The Sample menu gates edit commands without blocking browsing");
@@ -774,7 +1016,7 @@ public:
             if (!bar || !bar->getModel() || !view)
                 return;
             auto& model = *bar->getModel();
-            expectEquals(model.getMenuBarNames().joinIntoString(","), juce::String("Sample"));
+            expectEquals(model.getMenuBarNames().joinIntoString(","), juce::String("Sample,View"));
             expect(bar->getBottom() <= view->getParentComponent()->getY());
             expect(findComponent<juce::Slider>(layout, "Edit gain") == nullptr);
             for (const auto& caption : { "Apply gain", "Undo", "Redo", "Discard", "Export...", "Cancel" })
@@ -865,6 +1107,91 @@ public:
             expect(layout.getSamples().isEnabled(), "Header loading must not prevent rapid sample browsing");
         }
 
+        beginTest("Crop requires a selection and only committed duration changes clear the region and fit the view");
+        {
+            DesktopLayout layout;
+            layout.setSize(1280, 800);
+            auto* bar = findComponent<juce::MenuBarComponent>(layout, "Application menu");
+            auto* view = findComponent<WaveformView>(layout);
+            auto* loop = findComponent<juce::TextButton>(layout, "Loop");
+            expect(bar != nullptr && bar->getModel() != nullptr && view != nullptr && loop != nullptr);
+            if (!bar || !bar->getModel() || !view || !loop)
+                return;
+            auto& model = *bar->getModel();
+            const auto cropItem = [&]
+            {
+                const auto menu = model.getMenuForIndex(0, "Sample");
+                for (juce::PopupMenu::MenuItemIterator it(menu); it.next();)
+                    if (it.getItem().text == "Crop to selection")
+                        return it.getItem();
+                return juce::PopupMenu::Item();
+            };
+            EditSession::Snapshot edit;
+            edit.state = EditSession::State::ready;
+            edit.totalFrames = 480000;
+            layout.updateEditing(edit);
+            layout.updateWaveform(navigationWaveform(480000, 1000));
+            expect(cropItem().itemID > 0 && !cropItem().isEnabled);
+            AudioPreview::Snapshot preview;
+            preview.state = AudioPreview::State::ready;
+            preview.sampleRate = 48000.0;
+            preview.durationSeconds = 10.0;
+            preview.region = { 120000, 360000 };
+            preview.loopEnabled = true;
+            view->setSelection(preview.region);
+            layout.updatePreview(preview);
+            view->zoomIn();
+            const auto selectedRange = view->getVisibleFrameRange();
+            int crops = 0, cleared = 0;
+            layout.onCropRequested = [&] { ++crops; };
+            layout.onSelectionChanged = [&](juce::Range<juce::int64> range)
+            {
+                expect(range.isEmpty());
+                ++cleared;
+                preview.region = {};
+            };
+            expect(cropItem().isEnabled);
+            model.menuItemSelected(cropItem().itemID, 0);
+            expectEquals(crops, 1);
+            edit.state = EditSession::State::busy;
+            layout.updateEditing(edit);
+            expect(!cropItem().isEnabled);
+            model.menuItemSelected(cropItem().itemID, 0);
+            expectEquals(crops, 1, "Crop must not dispatch while processing");
+            edit.state = EditSession::State::error;
+            edit.auditionFile = juce::File::getCurrentWorkingDirectory().getChildFile("crop-audition.wav");
+            layout.updateEditing(edit);
+            expectSelection(*view, 120000, 360000);
+            expect(view->getVisibleFrameRange() == selectedRange);
+            expectEquals(cleared, 0, "A failed crop must retain its region and zoom");
+            edit.state = EditSession::State::ready;
+            layout.updateEditing(edit);
+            expect(view->getVisibleFrameRange() == selectedRange);
+            expectEquals(cleared, 0, "Cancellation and no-op edits must not reset navigation");
+            edit.totalFrames = 240000;
+            layout.updateEditing(edit);
+            expectSelection(*view, 0, 0);
+            expectEquals(cleared, 1);
+            layout.updateWaveform(navigationWaveform(240000, 1000), true);
+            expectRange(*view, 0, 240000);
+            expect(!cropItem().isEnabled && loop->getToggleState());
+            preview.region = { 10000, 20000 };
+            view->setSelection(preview.region);
+            layout.updatePreview(preview);
+            view->zoomIn();
+            edit.totalFrames = 480000;
+            layout.updateEditing(edit);
+            layout.updateWaveform(navigationWaveform(480000, 1000), true);
+            expectSelection(*view, 0, 0);
+            expectRange(*view, 0, 480000);
+            expectEquals(cleared, 2, "Undoing a crop must also clear stale frame coordinates");
+            edit.totalFrames = 240000;
+            layout.updateEditing(edit);
+            layout.updateWaveform(navigationWaveform(240000, 1000), true);
+            expectRange(*view, 0, 240000);
+            expect(!cropItem().isEnabled && loop->getToggleState());
+        }
+
         beginTest("Gain and normalise dialogs confirm edits, keep separate levels and reject changed targets");
         {
             DesktopLayout layout;
@@ -910,17 +1237,17 @@ public:
                 expect(slider != nullptr);
                 if (!slider)
                     return;
+                auto* levelText = findComponent<juce::Label>(*slider);
+                expect(levelText != nullptr);
+                if (levelText)
+                {
+                    const auto font = levelText->getFont();
+                    expect(font.getHeight() >= 16.0f, "Editable gain values must use the larger font too");
+                    expect(levelText->getWidth() >= juce::GlyphArrangement::getStringWidth(font, "-60.0") + 10.0f);
+                    expect(levelText->getHeight() >= 32);
+                }
                 if (result == 0)
                 {
-                    const auto luminance = [](juce::Colour colour)
-                    {
-                        const auto linear = [](double value)
-                        {
-                            return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
-                        };
-                        return 0.2126 * linear(colour.getFloatRed()) + 0.7152 * linear(colour.getFloatGreen())
-                            + 0.0722 * linear(colour.getFloatBlue());
-                    };
                     for (const auto value : { -24.1, 12.0 })
                     {
                         slider->setValue(value, juce::dontSendNotification);
@@ -935,9 +1262,7 @@ public:
                             }
                             const auto x = static_cast<int>(std::round(slider->getPositionOfValue(20.0)));
                             const auto track = rendered.getPixelAt(x, slider->getHeight() / 2);
-                            const auto first = luminance(track);
-                            const auto second = luminance(background);
-                            const auto contrast = (std::max(first, second) + 0.05) / (std::min(first, second) + 0.05);
+                            const auto contrast = colourContrast(track, background);
                             expect(contrast >= 3.0, "The unfilled positive gain track must have at least 3:1 "
                                                    "contrast against both light and dark backgrounds; got "
                                                    + juce::String(contrast, 2) + " at x=" + juce::String(x)
@@ -1109,26 +1434,128 @@ public:
             expectEquals(levelCount, 0, "Fade dialogs must not dispatch gain or normalisation");
         }
 
+        beginTest("Cleaning commands are gated and trim Apply/Cancel remembers parameters without targeting the selection");
+        {
+            DesktopLayout layout;
+            auto* bar = findComponent<juce::MenuBarComponent>(layout, "Application menu");
+            expect(bar != nullptr && bar->getModel() != nullptr);
+            if (!bar || !bar->getModel())
+                return;
+            auto& model = *bar->getModel();
+            const auto item = [&](const juce::String& caption)
+            {
+                const auto menu = model.getMenuForIndex(0, "Sample");
+                for (juce::PopupMenu::MenuItemIterator it(menu); it.next();)
+                    if (it.getItem().text == caption)
+                        return it.getItem();
+                return juce::PopupMenu::Item();
+            };
+            for (const auto caption : { "Trim silence...", "Remove DC offset", "Invert polarity" })
+                expect(item(caption).itemID > 0 && !item(caption).isEnabled);
+            EditSession::Snapshot edit;
+            edit.state = EditSession::State::ready;
+            edit.source = juce::File::getCurrentWorkingDirectory().getChildFile("cleaning-source.wav");
+            edit.auditionFile = edit.source;
+            edit.totalFrames = 480000;
+            layout.updateEditing(edit);
+            int dcCalls = 0, polarityCalls = 0, trims = 0;
+            double threshold = 0.0, padding = 0.0;
+            layout.onRemoveDcOffsetRequested = [&] { ++dcCalls; };
+            layout.onInvertPolarityRequested = [&] { ++polarityCalls; };
+            layout.onTrimSilenceRequested = [&](double level, double milliseconds)
+            {
+                ++trims;
+                threshold = level;
+                padding = milliseconds;
+            };
+            model.menuItemSelected(item("Remove DC offset").itemID, 0);
+            model.menuItemSelected(item("Invert polarity").itemID, 0);
+            expectEquals(dcCalls, 1);
+            expectEquals(polarityCalls, 1);
+            const auto finish = [&](juce::AlertWindow& dialog, int result)
+            {
+                const juce::Component::SafePointer<juce::AlertWindow> safe(&dialog);
+                dialog.exitModalState(result);
+                const auto deadline = juce::Time::getMillisecondCounterHiRes() + 2000.0;
+                while (safe != nullptr && juce::Time::getMillisecondCounterHiRes() < deadline)
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil(5);
+                expect(safe == nullptr, "The trim dialog must release its controls after dismissal");
+            };
+            for (int action = 0; action < 4; ++action)
+            {
+                model.menuItemSelected(item("Trim silence...").itemID, 0);
+                auto* dialog = dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent());
+                expect(dialog != nullptr);
+                if (!dialog)
+                    return;
+                auto* level = findComponent<juce::Slider>(*dialog, "Silence threshold");
+                auto* extra = findComponent<juce::Slider>(*dialog, "Trim padding");
+                expect(level != nullptr && extra != nullptr);
+                if (!level || !extra)
+                    return;
+                expectEquals(level->getValue(), action <= 1 ? -60.0 : -48.0);
+                expectEquals(extra->getValue(), action <= 1 ? 0.0 : 3.0);
+                level->setValue(action == 0 ? -45.0 : action == 1 ? -48.0 : -36.0);
+                extra->setValue(action == 0 ? 12.0 : action == 1 ? 3.0 : 5.0);
+                if (action == 1)
+                {
+                    AudioPreview::Snapshot preview;
+                    preview.region = { 48000, 96000 };
+                    layout.updatePreview(preview);
+                }
+                if (action == 2)
+                {
+                    edit.auditionFile = edit.source.getSiblingFile("cleaning-changed-audition.wav");
+                    layout.updateEditing(edit);
+                }
+                finish(*dialog, action == 0 ? 0 : 1);
+                expectEquals(trims, action == 0 ? 0 : action == 3 ? 2 : 1);
+                if (action == 1)
+                {
+                    expectEquals(threshold, -48.0);
+                    expectEquals(padding, 3.0);
+                }
+            }
+            expectEquals(threshold, -36.0);
+            expectEquals(padding, 5.0);
+            edit.state = EditSession::State::busy;
+            layout.updateEditing(edit);
+            for (const auto caption : { "Trim silence...", "Remove DC offset", "Invert polarity" })
+            {
+                expect(!item(caption).isEnabled);
+                model.menuItemSelected(item(caption).itemID, 0);
+            }
+            expectEquals(dcCalls, 1);
+            expectEquals(polarityCalls, 1);
+            expect(juce::Component::getCurrentlyModalComponent() == nullptr);
+        }
+
         beginTest("The waveform view menu switches modes without changing playback or selection");
         {
             DesktopLayout layout;
             layout.setSize(720, 480);
-            auto* menu = findComponent<juce::ComboBox>(layout, "Waveform channel view");
+            auto* bar = findComponent<juce::MenuBarComponent>(layout, "Application menu");
             auto* view = findComponent<WaveformView>(layout);
             auto* position = findComponent<juce::Label>(layout, "Playback position");
-            expect(menu != nullptr && view != nullptr && position != nullptr);
-            if (menu == nullptr || view == nullptr || position == nullptr)
+            expect(bar != nullptr && bar->getModel() != nullptr && view != nullptr && position != nullptr);
+            if (bar == nullptr || bar->getModel() == nullptr || view == nullptr || position == nullptr)
                 return;
-            expect(menu->isVisible() && menu->isEnabled());
-            expectEquals(menu->getNumItems(), 2);
-            if (menu->getNumItems() != 2)
-                return;
-            expectEquals(menu->getItemText(0), juce::String("View: Combined"));
-            expectEquals(menu->getItemText(1), juce::String("View: Stereo"));
-            expectEquals(menu->getText(), juce::String("View: Combined"));
-            expect(menu->getParentComponent()->getLocalBounds().contains(menu->getBounds()));
-            expect(menu->getParentComponent() == position->getParentComponent());
-            expect(!menu->getBounds().intersects(position->getBounds()));
+            expect(findComponent<juce::ComboBox>(layout, "Waveform channel view") == nullptr);
+            auto& model = *bar->getModel();
+            expectEquals(model.getMenuBarNames().joinIntoString(","), juce::String("Sample,View"));
+            expectEquals(model.getMenuForIndex(1, "View").getNumItems(), 2);
+            const auto item = [&](const juce::String& caption)
+            {
+                const auto menu = model.getMenuForIndex(1, "View");
+                for (juce::PopupMenu::MenuItemIterator it(menu); it.next();)
+                    if (it.getItem().text == caption)
+                        return it.getItem();
+                return juce::PopupMenu::Item();
+            };
+            const auto combined = item("Combined waveform");
+            const auto stereo = item("Stereo waveform");
+            expect(combined.itemID > 0 && combined.isEnabled && combined.isTicked);
+            expect(stereo.itemID > 0 && stereo.isEnabled && !stereo.isTicked);
             expect(position->getWidth() >= juce::GlyphArrangement::getStringWidth(
                        position->getFont(), "--:-- / --:--"));
 
@@ -1138,25 +1565,27 @@ public:
             layout.onSeekRequested = [&](juce::int64) { ++callbacks; };
             layout.onSelectionChanged = [&](juce::Range<juce::int64>) { ++callbacks; };
             layout.onLoopToggled = [&](bool) { ++callbacks; };
-            menu->setSelectedId(menu->getItemId(1), juce::sendNotificationSync);
+            model.menuItemSelected(stereo.itemID, 1);
+            expect(!item("Combined waveform").isTicked && item("Stereo waveform").isTicked);
             layout.updateWaveform(opposingWaveform());
             setWaveformTestColours(*view);
             view->setPlaybackPosition(-1.0);
             const auto x = view->getWidth() / 2;
             const auto y = view->getHeight() * 3 / 10;
             expect(!hasWaveformAt(renderWaveform(*view), x, y), "Stereo menu choice must show separate lanes");
-            menu->setSelectedId(menu->getItemId(0), juce::sendNotificationSync);
+            model.menuItemSelected(combined.itemID, 1);
+            expect(item("Combined waveform").isTicked && !item("Stereo waveform").isTicked);
             expect(hasWaveformAt(renderWaveform(*view), x, y), "Combined menu choice must show one lane");
 
             view->zoomIn();
             view->setSelection({ 1, 3 });
-            menu->setSelectedId(menu->getItemId(1), juce::sendNotificationSync);
+            model.menuItemSelected(stereo.itemID, 1);
             expectRange(*view, 1, 3);
             expectSelection(*view, 1, 3);
             layout.updateWaveform({});
             layout.updateWaveform(opposingWaveform());
             view->setPlaybackPosition(-1.0);
-            expectEquals(menu->getText(), juce::String("View: Stereo"));
+            expect(item("Stereo waveform").isTicked && !item("Combined waveform").isTicked);
             expect(!hasWaveformAt(renderWaveform(*view), x, y), "The menu choice must survive sample changes");
             expectEquals(callbacks, 0);
         }

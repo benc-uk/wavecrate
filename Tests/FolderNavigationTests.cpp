@@ -430,6 +430,7 @@ public:
                 return;
 
             auto* root = tree->getRootItem();
+            expect(root->getItemHeight() >= 30, "Folder rows must leave space around the larger text");
             auto* child = childItem(root, fixture.child);
             expect(child != nullptr);
             expect(childItem(root, empty) != nullptr);

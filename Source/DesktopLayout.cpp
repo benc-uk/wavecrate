@@ -2,6 +2,7 @@
 #include "BrowserSettings.h"
 #include "LibraryTree.h"
 #include "PreviewCommands.h"
+#include "UiMetrics.h"
 #include "WaveformView.h"
 
 #include <algorithm>
@@ -72,12 +73,82 @@ public:
 
     juce::Font getTextButtonFont(juce::TextButton&, int) override
     {
-        return juce::Font(juce::FontOptions(13.0f));
+        return juce::Font(juce::FontOptions(ui::textSize));
     }
 
     juce::Font getComboBoxFont(juce::ComboBox&) override
     {
-        return juce::Font(juce::FontOptions(13.0f));
+        return juce::Font(juce::FontOptions(ui::textSize));
+    }
+
+    juce::Font getPopupMenuFont() override
+    {
+        return juce::Font(juce::FontOptions(ui::headingTextSize));
+    }
+
+    juce::Font getMenuBarFont(juce::MenuBarComponent&, int, const juce::String&) override
+    {
+        return juce::Font(juce::FontOptions(ui::textSize));
+    }
+
+    juce::Font getAlertWindowFont() override
+    {
+        return juce::Font(juce::FontOptions(ui::textSize));
+    }
+
+    juce::Label* createSliderTextBox(juce::Slider& slider) override
+    {
+        auto* label = juce::LookAndFeel_V4::createSliderTextBox(slider);
+        label->setFont(juce::FontOptions(ui::textSize));
+        label->setMinimumHorizontalScale(1.0f);
+        return label;
+    }
+
+    void drawTableHeaderColumn(juce::Graphics& graphics, juce::TableHeaderComponent& header,
+                               const juce::String& name, int id, int width, int height,
+                               bool over, bool down, int flags) override
+    {
+        juce::LookAndFeel_V4::drawTableHeaderColumn(graphics, header, {}, id, width, height,
+                                                   over, down, flags);
+        auto bounds = juce::Rectangle<int>(width, height).reduced(8, 0);
+        if ((flags & (juce::TableHeaderComponent::sortedForwards
+                      | juce::TableHeaderComponent::sortedBackwards)) != 0)
+            bounds.removeFromRight(height / 2);
+        graphics.setColour(header.findColour(juce::TableHeaderComponent::textColourId));
+        graphics.setFont(juce::FontOptions(ui::textSize, juce::Font::bold));
+        graphics.drawText(name, bounds, juce::Justification::centredLeft, true);
+    }
+
+    void paintToolbarButtonLabel(juce::Graphics& graphics, int x, int y, int width, int height,
+                                 const juce::String& text, juce::ToolbarItemComponent& item) override
+    {
+        graphics.setColour(item.findColour(juce::Toolbar::labelTextColourId)
+                               .withMultipliedAlpha(item.isEnabled() ? 1.0f : 0.5f));
+        graphics.setFont(juce::FontOptions(ui::textSize));
+        graphics.drawText(text, x, y, width, height, juce::Justification::centred, true);
+    }
+
+    juce::Rectangle<int> getTooltipBounds(const juce::String& text, juce::Point<int> position,
+                                          juce::Rectangle<int> parent) override
+    {
+        const auto layout = tooltipLayout(text);
+        const juce::Rectangle<int> bounds(static_cast<int>(std::ceil(layout.getWidth())) + 16,
+                                          static_cast<int>(std::ceil(layout.getHeight())) + 12);
+        return bounds.withPosition(position.x > parent.getCentreX() ? position.x - bounds.getWidth() - 12
+                                                                   : position.x + 12,
+                                   position.y > parent.getCentreY() ? position.y - bounds.getHeight() - 6
+                                                                   : position.y + 24)
+                     .constrainedWithin(parent);
+    }
+
+    void drawTooltip(juce::Graphics& graphics, const juce::String& text, int width, int height) override
+    {
+        const auto bounds = juce::Rectangle<int>(width, height).toFloat();
+        graphics.setColour(findColour(juce::TooltipWindow::backgroundColourId));
+        graphics.fillRoundedRectangle(bounds, 3.0f);
+        graphics.setColour(findColour(juce::TooltipWindow::outlineColourId));
+        graphics.drawRoundedRectangle(bounds.reduced(0.5f), 3.0f, 1.0f);
+        tooltipLayout(text).draw(graphics, bounds.reduced(8.0f, 6.0f));
     }
 
     void positionComboBoxText(juce::ComboBox& box, juce::Label& label) override
@@ -114,6 +185,16 @@ public:
             graphics.fillRect(0, height / 2, width, 1);
     }
 
+private:
+    juce::TextLayout tooltipLayout(const juce::String& text) const
+    {
+        juce::AttributedString attributed;
+        attributed.append(text, juce::Font(juce::FontOptions(ui::secondaryTextSize)),
+                          findColour(juce::TooltipWindow::textColourId));
+        juce::TextLayout layout;
+        layout.createLayout(attributed, 480.0f);
+        return layout;
+    }
 };
 
 class FolderPane final : public juce::Component
@@ -122,7 +203,7 @@ public:
     FolderPane()
     {
         heading.setText("Folders", juce::dontSendNotification);
-        heading.setFont(juce::FontOptions(14.0f));
+        heading.setFont(juce::FontOptions(ui::headingTextSize));
         addAndMakeVisible(heading);
         openButton.setTooltip("Choose a folder (Ctrl+O)");
         addAndMakeVisible(openButton);
@@ -195,7 +276,7 @@ public:
     {
         graphics.fillAll(findColour(juce::ListBox::backgroundColourId));
         graphics.setColour(findColour(juce::ResizableWindow::backgroundColourId));
-        graphics.fillRect(getLocalBounds().removeFromTop(28));
+        graphics.fillRect(getLocalBounds().removeFromTop(ui::controlHeight + 6));
         graphics.setColour(findColour(juce::ListBox::outlineColourId));
         graphics.drawRect(getLocalBounds());
     }
@@ -203,12 +284,12 @@ public:
     void resized() override
     {
         auto bounds = getLocalBounds().reduced(6);
-        auto header = bounds.removeFromTop(22);
-        openButton.setBounds(header.removeFromRight(72));
+        auto header = bounds.removeFromTop(ui::controlHeight);
+        openButton.setBounds(header.removeFromRight(84));
         header.removeFromRight(6);
         heading.setBounds(header);
         bounds.removeFromTop(6);
-        location.setBounds(bounds.removeFromTop(26));
+        location.setBounds(bounds.removeFromTop(ui::controlHeight));
         bounds.removeFromTop(6);
         browser.setBounds(bounds);
     }
@@ -252,8 +333,6 @@ private:
 class WaveformPane final : public juce::Component
 {
 public:
-    enum ChannelViewItem { combinedView = 1, stereoView };
-
     WaveformPane()
     {
         addAndMakeVisible(display);
@@ -261,7 +340,8 @@ public:
         transport.setStyle(juce::Toolbar::iconsWithText);
         addAndMakeVisible(transport);
         position.setName("Playback position");
-        position.setFont(juce::FontOptions(13.0f));
+        position.setFont(juce::FontOptions(ui::textSize));
+        position.setMinimumHorizontalScale(1.0f);
         addAndMakeVisible(position);
         zoomOut.setTooltip("Zoom out");
         zoomIn.setTooltip("Zoom in (mouse wheel over waveform)");
@@ -284,20 +364,6 @@ public:
         loop.setEnabled(false);
         loop.setMouseClickGrabsKeyboardFocus(false);
         addAndMakeVisible(loop);
-        channelView.setName("Waveform channel view");
-        channelView.setTooltip("Waveform display: combined peaks or separate stereo channels. Playback is unchanged.");
-        channelView.setDescription("Choose a combined waveform or separate stereo channels.");
-        channelView.addItem("View: Combined", combinedView);
-        channelView.addItem("View: Stereo", stereoView);
-        channelView.setSelectedId(combinedView, juce::dontSendNotification);
-        channelView.onChange = [this]
-        {
-            if (channelView.getSelectedId() == combinedView)
-                display.setChannelDisplayMode(WaveformView::ChannelDisplayMode::combined);
-            else if (channelView.getSelectedId() == stereoView)
-                display.setChannelDisplayMode(WaveformView::ChannelDisplayMode::separate);
-        };
-        addAndMakeVisible(channelView);
     }
 
     void paint(juce::Graphics& graphics) override
@@ -308,22 +374,23 @@ public:
     void resized() override
     {
         auto bounds = getLocalBounds();
-        auto transportBounds = bounds.removeFromBottom(44).reduced(6, 0);
+        const auto stacked = getWidth() < 1000;
+        auto transportBounds = bounds.removeFromBottom(stacked ? 84 : 48).reduced(6, 0);
         display.setBounds(bounds.reduced(6));
-        transport.setBounds(transportBounds.removeFromLeft(110));
-        auto navigation = transportBounds.removeFromLeft(224).withSizeKeepingCentre(224, 26);
-        zoomOut.setBounds(navigation.removeFromLeft(30));
+        auto controls = stacked ? transportBounds.removeFromTop(48) : transportBounds;
+        transport.setBounds(controls.removeFromLeft(120));
+        auto navigation = controls.removeFromLeft(260).withSizeKeepingCentre(260, ui::controlHeight);
+        zoomOut.setBounds(navigation.removeFromLeft(34));
         navigation.removeFromLeft(4);
-        zoomIn.setBounds(navigation.removeFromLeft(30));
+        zoomIn.setBounds(navigation.removeFromLeft(34));
         navigation.removeFromLeft(4);
-        fit.setBounds(navigation.removeFromLeft(40));
+        fit.setBounds(navigation.removeFromLeft(46));
         navigation.removeFromLeft(4);
-        zoomSelection.setBounds(navigation.removeFromLeft(108));
-        transportBounds.removeFromLeft(6);
-        loop.setBounds(transportBounds.removeFromLeft(56).withSizeKeepingCentre(56, 26));
-        transportBounds.removeFromLeft(6);
-        channelView.setBounds(transportBounds.removeFromLeft(132).withSizeKeepingCentre(132, 26));
-        position.setBounds(transportBounds.reduced(8, 0));
+        zoomSelection.setBounds(navigation.removeFromLeft(134));
+        controls.removeFromLeft(6);
+        loop.setBounds(controls.removeFromLeft(64).withSizeKeepingCentre(64, ui::controlHeight));
+        controls.removeFromLeft(6);
+        position.setBounds((stacked ? transportBounds : controls).reduced(8, 0));
     }
 
     void updateNavigationButtons()
@@ -342,23 +409,24 @@ public:
     juce::TextButton fit { "Fit" };
     juce::TextButton zoomSelection { "Zoom selection" };
     juce::TextButton loop { "Loop" };
-    juce::ComboBox channelView;
 };
 
 class LevelControls final : public juce::Component
 {
 public:
-    LevelControls(const juce::String& labelText, const juce::String& controlName, double decibels, double maximum)
+    LevelControls(const juce::String& labelText, const juce::String& controlName, double decibels,
+                  double maximum, double minimum = -60.0)
     {
         label.setText(labelText, juce::dontSendNotification);
+        label.setFont(juce::FontOptions(ui::textSize));
         addAndMakeVisible(label);
         level.setName(controlName);
         level.setSliderStyle(juce::Slider::LinearHorizontal);
-        level.setTextBoxStyle(juce::Slider::TextBoxLeft, false, 54, 24);
-        level.setRange(-60.0, maximum, 0.1);
+        level.setTextBoxStyle(juce::Slider::TextBoxLeft, false, 68, ui::controlHeight);
+        level.setRange(minimum, maximum, 0.1);
         level.setValue(decibels);
         addAndMakeVisible(level);
-        setSize(360, 40);
+        setSize(400, 48);
     }
 
     void resized() override
@@ -376,12 +444,38 @@ private:
     juce::Label label;
 };
 
+class TrimControls final : public juce::Component
+{
+public:
+    TrimControls(double thresholdDecibels, double paddingMilliseconds)
+        : threshold("Threshold dBFS", "Silence threshold", thresholdDecibels, 0.0, -120.0),
+          padding("Padding ms", "Trim padding", paddingMilliseconds, 1000.0, 0.0)
+    {
+        addAndMakeVisible(threshold);
+        addAndMakeVisible(padding);
+        threshold.level.setTooltip("Keep frames exceeding this level in either channel.");
+        padding.level.setRange(0.0, 1000.0, 1.0);
+        padding.level.setTooltip("Keep this much audio before and after the retained region.");
+        setSize(440, 96);
+    }
+
+    void resized() override
+    {
+        auto bounds = getLocalBounds();
+        threshold.setBounds(bounds.removeFromTop(48));
+        padding.setBounds(bounds);
+    }
+
+    LevelControls threshold, padding;
+};
+
 class FadeControls final : public juce::Component
 {
 public:
     explicit FadeControls(EditSession::FadeShape selected)
     {
         label.setText("Shape", juce::dontSendNotification);
+        label.setFont(juce::FontOptions(ui::textSize));
         addAndMakeVisible(label);
         shape.setName("Fade shape");
         shape.addItem("Linear", 1);
@@ -389,7 +483,7 @@ public:
         shape.setSelectedId(selected == EditSession::FadeShape::equalPower ? 2 : 1,
                             juce::dontSendNotification);
         addAndMakeVisible(shape);
-        setSize(360, 40);
+        setSize(400, 48);
     }
 
     void resized() override
@@ -432,7 +526,9 @@ struct DesktopLayout::Impl final : juce::ToolbarItemFactory,
 {
     enum Item { play = 1, stop };
     enum EditItem { gainEdit = 101, undoEdit, redoEdit, discardEdit, exportEdit, cancelEdit,
-                    normaliseEdit, reverseEdit, fadeInEdit, fadeOutEdit };
+                    normaliseEdit, reverseEdit, fadeInEdit, fadeOutEdit, cropEdit,
+                    trimSilenceEdit, removeDcEdit, invertPolarityEdit };
+    enum ViewItem { combinedWaveform = 201, stereoWaveform };
 
     Impl(DesktopLayout& component, const juce::File& settingsFile)
         : owner(component), menuBar(this), divider(&layout, 1, false)
@@ -462,14 +558,16 @@ struct DesktopLayout::Impl final : juce::ToolbarItemFactory,
         owner.addAndMakeVisible(waveform);
         owner.addAndMakeVisible(divider);
         owner.addAndMakeVisible(workspace);
-        status.setFont(juce::FontOptions(12.0f));
+        status.setFont(juce::FontOptions(ui::secondaryTextSize));
+        status.setMinimumHorizontalScale(1.0f);
         status.setText("Open a folder to browse samples.", juce::dontSendNotification);
         owner.addAndMakeVisible(status);
-        shortcuts.setFont(juce::FontOptions(12.0f));
+        shortcuts.setFont(juce::FontOptions(ui::secondaryTextSize));
+        shortcuts.setMinimumHorizontalScale(1.0f);
         shortcuts.setJustificationType(juce::Justification::centredRight);
         shortcuts.setText("Space: Play/Stop   Enter: Play   Esc: Stop", juce::dontSendNotification);
         owner.addAndMakeVisible(shortcuts);
-        layout.setItemLayout(0, 145, -0.6, 277);
+        layout.setItemLayout(0, 185, -0.6, 277);
         layout.setItemLayout(1, 5, 5, 5);
         layout.setItemLayout(2, 160, -1.0, -0.7);
         workspace.folders.browser.onFolder = [this](const LibraryFolder& folder, const ZipFolder* listing)
@@ -519,7 +617,12 @@ struct DesktopLayout::Impl final : juce::ToolbarItemFactory,
             case normaliseEdit:
             case reverseEdit:
             case fadeInEdit:
-            case fadeOutEdit: return ready;
+            case fadeOutEdit:
+            case trimSilenceEdit:
+            case removeDcEdit:
+            case invertPolarityEdit: return ready;
+            case cropEdit: return ready && !lastSnapshot.region.isEmpty()
+                && lastSnapshot.region.getStart() >= 0 && lastSnapshot.region.getEnd() <= editSnapshot.totalFrames;
             case undoEdit: return ready && editSnapshot.canUndo;
             case redoEdit: return ready && editSnapshot.canRedo;
             case discardEdit: return ready && editSnapshot.hasEdits;
@@ -530,11 +633,20 @@ struct DesktopLayout::Impl final : juce::ToolbarItemFactory,
         }
     }
 
-    juce::StringArray getMenuBarNames() override { return { "Sample" }; }
+    juce::StringArray getMenuBarNames() override { return { "Sample", "View" }; }
 
-    juce::PopupMenu getMenuForIndex(int, const juce::String&) override
+    juce::PopupMenu getMenuForIndex(int index, const juce::String&) override
     {
         juce::PopupMenu menu;
+        if (index == 1)
+        {
+            const auto mode = waveform.display.getChannelDisplayMode();
+            menu.addItem(combinedWaveform, "Combined waveform", true,
+                         mode == WaveformView::ChannelDisplayMode::combined);
+            menu.addItem(stereoWaveform, "Stereo waveform", true,
+                         mode == WaveformView::ChannelDisplayMode::separate);
+            return menu;
+        }
         const auto add = [&](int id, const juce::String& text, const juce::String& shortcut = {})
         {
             juce::PopupMenu::Item item(text);
@@ -548,6 +660,10 @@ struct DesktopLayout::Impl final : juce::ToolbarItemFactory,
         add(reverseEdit, "Reverse");
         add(fadeInEdit, "Fade in...");
         add(fadeOutEdit, "Fade out...");
+        add(cropEdit, "Crop to selection");
+        add(trimSilenceEdit, "Trim silence...");
+        add(removeDcEdit, "Remove DC offset");
+        add(invertPolarityEdit, "Invert polarity");
         menu.addSeparator();
         add(undoEdit, "Undo", "Ctrl+Z");
         add(redoEdit, "Redo", "Ctrl+Y");
@@ -560,6 +676,13 @@ struct DesktopLayout::Impl final : juce::ToolbarItemFactory,
 
     void menuItemSelected(int item, int) override
     {
+        if (item == combinedWaveform || item == stereoWaveform)
+        {
+            waveform.display.setChannelDisplayMode(item == combinedWaveform
+                ? WaveformView::ChannelDisplayMode::combined : WaveformView::ChannelDisplayMode::separate);
+            menuItemsChanged();
+            return;
+        }
         if (!editItemEnabled(item))
             return;
         switch (item)
@@ -568,7 +691,11 @@ struct DesktopLayout::Impl final : juce::ToolbarItemFactory,
             case normaliseEdit: showEditDialog(normaliseEdit); break;
             case fadeInEdit: showEditDialog(fadeInEdit); break;
             case fadeOutEdit: showEditDialog(fadeOutEdit); break;
+            case trimSilenceEdit: showEditDialog(trimSilenceEdit); break;
             case reverseEdit: if (owner.onReverseRequested) owner.onReverseRequested(); break;
+            case cropEdit: if (owner.onCropRequested) owner.onCropRequested(); break;
+            case removeDcEdit: if (owner.onRemoveDcOffsetRequested) owner.onRemoveDcOffsetRequested(); break;
+            case invertPolarityEdit: if (owner.onInvertPolarityRequested) owner.onInvertPolarityRequested(); break;
             case undoEdit: if (owner.onUndoRequested) owner.onUndoRequested(); break;
             case redoEdit: if (owner.onRedoRequested) owner.onRedoRequested(); break;
             case discardEdit: if (owner.onDiscardRequested) owner.onDiscardRequested(); break;
@@ -584,9 +711,14 @@ struct DesktopLayout::Impl final : juce::ToolbarItemFactory,
             return;
         const auto fading = item == fadeInEdit || item == fadeOutEdit;
         const auto normalising = item == normaliseEdit;
-        const juce::String title(fading ? (item == fadeInEdit ? "Fade in" : "Fade out")
-                                       : (normalising ? "Normalise" : "Gain"));
-        if (fading)
+        const auto trimming = item == trimSilenceEdit;
+        const juce::String title(trimming ? "Trim silence"
+            : fading ? (item == fadeInEdit ? "Fade in" : "Fade out") : (normalising ? "Normalise" : "Gain"));
+        if (trimming)
+        {
+            trimControls = std::make_unique<TrimControls>(lastTrimThreshold, lastTrimPadding);
+        }
+        else if (fading)
         {
             fadeControls = std::make_unique<FadeControls>(lastFadeShape);
         }
@@ -601,34 +733,43 @@ struct DesktopLayout::Impl final : juce::ToolbarItemFactory,
         editDialog = std::make_unique<juce::AlertWindow>(title, juce::String(),
             juce::MessageBoxIconType::NoIcon, &owner);
         editDialog->setLookAndFeel(&lookAndFeel);
-        if (fading)
+        if (trimming)
+            editDialog->addCustomComponent(trimControls.get());
+        else if (fading)
             editDialog->addCustomComponent(fadeControls.get());
         else
             editDialog->addCustomComponent(levelControls.get());
         editDialog->addButton("Apply", 1, juce::KeyPress(juce::KeyPress::returnKey));
         editDialog->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
+        editDialog->sendLookAndFeelChange();
         const juce::Component::SafePointer<DesktopLayout> safe(&owner);
         const auto source = editSnapshot.source;
+        const auto audition = editSnapshot.auditionFile;
         const auto region = lastSnapshot.region;
         editDialog->enterModalState(true, juce::ModalCallbackFunction::create(
-            [safe, source, region, item, title](int result)
+            [safe, source, audition, region, item, title, trimming](int result)
         {
             if (safe == nullptr)
                 return;
             const auto decibels = safe->impl->levelControls ? safe->impl->levelControls->level.getValue() : 0.0;
             const auto shape = safe->impl->fadeControls ? safe->impl->fadeControls->getShape()
                                                        : EditSession::FadeShape::linear;
-            juce::MessageManager::callAsync([safe, source, region, item, title, result, decibels, shape]
+            const auto threshold = safe->impl->trimControls ? safe->impl->trimControls->threshold.level.getValue() : 0.0;
+            const auto padding = safe->impl->trimControls ? safe->impl->trimControls->padding.level.getValue() : 0.0;
+            juce::MessageManager::callAsync([safe, source, audition, region, item, title, trimming,
+                                            result, decibels, shape, threshold, padding]
             {
                 if (safe == nullptr)
                     return;
                 safe->impl->editDialog.reset();
                 safe->impl->levelControls.reset();
                 safe->impl->fadeControls.reset();
+                safe->impl->trimControls.reset();
                 if (result == 1)
                 {
                     if (!safe->impl->editItemEnabled(item) || source != safe->impl->editSnapshot.source
-                        || region != safe->impl->lastSnapshot.region)
+                        || (trimming ? audition != safe->impl->editSnapshot.auditionFile
+                                     : region != safe->impl->lastSnapshot.region))
                     {
                         safe->impl->editSnapshot.message = "The sample or selection changed. Reopen "
                             + title + " before applying.";
@@ -636,7 +777,14 @@ struct DesktopLayout::Impl final : juce::ToolbarItemFactory,
                         safe->updatePreview(safe->impl->lastSnapshot);
                         return;
                     }
-                    if (item == fadeInEdit || item == fadeOutEdit)
+                    if (trimming)
+                    {
+                        safe->impl->lastTrimThreshold = threshold;
+                        safe->impl->lastTrimPadding = padding;
+                        if (safe->onTrimSilenceRequested)
+                            safe->onTrimSilenceRequested(threshold, padding);
+                    }
+                    else if (item == fadeInEdit || item == fadeOutEdit)
                     {
                         safe->impl->lastFadeShape = shape;
                         if (safe->onFadeRequested)
@@ -723,9 +871,11 @@ struct DesktopLayout::Impl final : juce::ToolbarItemFactory,
     void resized()
     {
         auto bounds = owner.getLocalBounds();
-        menuBar.setBounds(bounds.removeFromTop(24));
-        auto footer = bounds.removeFromBottom(26).reduced(6, 0);
-        shortcuts.setBounds(footer.removeFromRight(280));
+        menuBar.setBounds(bounds.removeFromTop(ui::controlHeight));
+        auto footer = bounds.removeFromBottom(ui::rowHeight).reduced(6, 0);
+        const auto shortcutWidth = static_cast<int>(std::ceil(
+            juce::GlyphArrangement::getStringWidth(shortcuts.getFont(), shortcuts.getText()))) + 10;
+        shortcuts.setBounds(footer.removeFromRight(shortcutWidth));
         status.setBounds(footer);
         bounds.reduce(4, 4);
         juce::Component* panels[] { &waveform, &divider, &workspace };
@@ -749,9 +899,11 @@ struct DesktopLayout::Impl final : juce::ToolbarItemFactory,
     bool refreshingWaveform = false;
     std::unique_ptr<juce::FileChooser> chooser;
     double lastGain = -3.0, lastNormalise = -1.0;
+    double lastTrimThreshold = -60.0, lastTrimPadding = 0.0;
     EditSession::FadeShape lastFadeShape = EditSession::FadeShape::linear;
     std::unique_ptr<LevelControls> levelControls;
     std::unique_ptr<FadeControls> fadeControls;
+    std::unique_ptr<TrimControls> trimControls;
     std::unique_ptr<juce::AlertWindow> editDialog;
 };
 
@@ -765,6 +917,11 @@ SampleBrowser& DesktopLayout::getSamples() { return impl->workspace.samples; }
 void DesktopLayout::showSampleMenu()
 {
     impl->menuBar.showMenu(0);
+}
+
+void DesktopLayout::showViewMenu()
+{
+    impl->menuBar.showMenu(1);
 }
 
 void DesktopLayout::showFolderChooser()
@@ -839,10 +996,18 @@ void DesktopLayout::updateWaveform(const WaveformData::Snapshot& snapshot, bool 
 
 void DesktopLayout::updateEditing(const EditSession::Snapshot& snapshot)
 {
+    const auto durationChanged = snapshot.state == EditSession::State::ready
+        && snapshot.source == impl->editSnapshot.source && impl->editSnapshot.totalFrames > 0
+        && snapshot.totalFrames != impl->editSnapshot.totalFrames;
     if (snapshot.state == EditSession::State::ready
         && snapshot.lastExport != impl->editSnapshot.lastExport)
         impl->workspace.samples.refreshAfterExport(snapshot.lastExport);
     impl->editSnapshot = snapshot;
+    if (durationChanged)
+    {
+        clearSelection();
+        impl->waveform.display.fitToWindow();
+    }
     const auto processing = snapshot.state == EditSession::State::busy;
     auto& waveform = impl->waveform;
     impl->menuItemsChanged();
@@ -852,7 +1017,10 @@ void DesktopLayout::updateEditing(const EditSession::Snapshot& snapshot)
 
 void DesktopLayout::updatePreview(const AudioPreview::Snapshot& snapshot)
 {
+    const auto regionChanged = snapshot.region != impl->lastSnapshot.region;
     impl->lastSnapshot = snapshot;
+    if (regionChanged)
+        impl->menuItemsChanged();
     impl->waveform.display.setPlaybackPosition(snapshot.positionSeconds);
     impl->waveform.updateNavigationButtons();
     auto positionText = snapshot.durationSeconds > 0
@@ -873,7 +1041,6 @@ void DesktopLayout::updatePreview(const AudioPreview::Snapshot& snapshot)
     impl->waveform.loop.setEnabled(snapshot.state != AudioPreview::State::empty
                                    && snapshot.state != AudioPreview::State::error);
     impl->waveform.loop.setToggleState(snapshot.loopEnabled, juce::dontSendNotification);
-    impl->waveform.display.setLoopEnabled(snapshot.loopEnabled);
     auto message = snapshot.message;
     if (!snapshot.audioAvailable && snapshot.deviceMessage.isNotEmpty())
         message += (message.isEmpty() ? "" : "  ") + snapshot.deviceMessage;

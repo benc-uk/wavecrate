@@ -56,6 +56,7 @@ add_library(WaveCrateCore STATIC
     Source/SampleBrowser.cpp
     Source/DesktopLayout.h
     Source/DesktopLayout.cpp
+    Source/UiMetrics.h
     Source/WaveformData.h
     Source/WaveformData.cpp
     Source/WaveformView.h
