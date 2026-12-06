@@ -365,20 +365,29 @@ WaveformView::WaveformView()
 
 WaveformView::~WaveformView() = default;
 
-void WaveformView::setWaveform(const WaveformData::Snapshot& snapshot)
+void WaveformView::setWaveform(const WaveformData::Snapshot& snapshot, bool preserveNavigation)
 {
     const auto nextSummary = snapshot.state == WaveformData::State::ready
                                  ? snapshot.summary : nullptr;
     if (impl->summary != nextSummary)
     {
+        const auto keep = preserveNavigation && impl->validSummary && nextSummary != nullptr
+            && isValidSummary(*nextSummary)
+            && impl->summary->totalFrames == nextSummary->totalFrames
+            && impl->summary->sampleRate == nextSummary->sampleRate
+            && impl->summary->channels.size() == nextSummary->channels.size();
+        const auto previousRange = impl->visibleRange;
+        const auto previousSelection = impl->selection;
         impl->summary = nextSummary;
         impl->validSummary = nextSummary != nullptr && isValidSummary(*nextSummary);
         impl->visibleRange = { 0, impl->validSummary ? nextSummary->totalFrames : 0 };
         impl->playbackSeconds = 0.0;
-        impl->selection = {};
+        impl->selection = keep ? previousSelection : juce::Range<juce::int64>();
         impl->cancelDrag();
         impl->geometrySummary = nullptr;
         impl->update();
+        if (keep)
+            impl->setRange(previousRange.getStart(), previousRange.getLength());
         setMouseCursor(juce::MouseCursor::NormalCursor);
     }
 

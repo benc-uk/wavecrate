@@ -7,9 +7,13 @@ The Windows app uses the [Sample crate icon](Assets/Icons/sample-crate.svg).
 The [original four icon designs](Assets/Icons/concepts.svg) are kept for reference.
 
 **Current scope:** navigate local folders and ZIP sample packs, preview WAV files, zoom, pan or seek
-within their waveform overviews, and select or loop a region. Editing, export and a persistent catalogue are deferred.
+within their waveform overviews, and select or loop a region. E1.1 provides gain editing,
+undo/redo and export to a new WAV; E1.2 adds peak normalisation and reverse.
+E1.3 adds fade in/out with explicit shapes. Crop, format conversions and a
+persistent catalogue remain deferred.
 
-**Current status:** M1, M1.1, M2, M2.1, M2.2 and M4 are implemented. M3 (file management) was withdrawn.
+**Current status:** M1, M1.1, M2, M2.1, M2.2, M4 and E1.1-E1.3 are implemented.
+M3 (file management) was withdrawn.
 Release compilation was last verified for M2.2.
 Clean-machine compatibility remains a release task.
 
@@ -75,10 +79,10 @@ Size is the file length, not the allocated disk space. Bitrate describes the
 uncompressed audio payload, not container metadata or the playback device rate.
 
 The full-width upper pane displays the selected sample's waveform. Play, Stop and
-playback position are in the transport bar directly below it, with a separate
-sample-details row showing duration, size, channels, sample rate, bit depth and
-audio bitrate. Editing controls
-have been removed until their layout is decided. Drag the horizontal and
+playback position are in the transport bar directly below it, together with
+selection and loop status. File metadata stays in the sample list and is not
+repeated under the waveform. The **Sample** menu below the title bar provides editing and export;
+there is no separate editing button row. Drag the horizontal and
 vertical dividers to resize the panes. Fonts and neutral colours follow a
 Windows-style desktop presentation, with the system light/dark setting.
 
@@ -113,8 +117,11 @@ starts at the selection start (or the cursor, if it is inside the selection) and
 stops at the selection end. The Loop toggle (L) loops the selection, or the whole
 sample when nothing is selected. It defaults off and stays set when you change
 samples. The waveform badge and position text show the current loop mode.
-Selections are frame-accurate, not saved, and do not change the audio. Export
-and editing are not implemented.
+Selections are frame-accurate and not saved. Selecting and auditioning alone do not
+change audio. **Escape** clears the waveform selection, stops playback and
+rewinds to the start. It leaves edits, zoom/pan and the Loop toggle unchanged.
+The Stop button still rewinds without clearing the selection. Gain and export
+are described below.
 
 Select a file to prepare it, then use Play or the keyboard. Selection alone does
 not start playback; changing the selection or folder stops the previous sample.
@@ -124,7 +131,8 @@ not start playback; changing the selection or folder stops the previous sample.
 | Select a sample | Click a row, or Up/Down in the list |
 | Play from the current position | Play, Enter or double-click |
 | Play/stop | Space, including cancellation of a pending Play |
-| Stop and rewind | Stop or Escape |
+| Stop and rewind, keeping the selection | Stop |
+| Clear selection, stop and rewind | Escape |
 | Show combined or separate stereo waveforms | View: Combined / View: Stereo menu |
 | Zoom in/out | +/- buttons, or mouse wheel over the waveform |
 | Zoom to the selected region | Zoom selection or Z |
@@ -133,6 +141,16 @@ not start playback; changing the selection or folder stops the previous sample.
 | Seek | Click within the waveform |
 | Select or adjust a region | Drag in the waveform, or drag a selection edge |
 | Loop selection or whole sample | Loop or L |
+| Open the editing menu | Sample, Alt+S or F10 |
+| Change audio gain | Sample > Gain... |
+| Normalise the selected audio or whole sample | Sample > Normalise... |
+| Reverse the selected audio or whole sample | Sample > Reverse |
+| Fade the selected audio or whole sample | Sample > Fade in... / Fade out... |
+| Undo an audio edit | Sample > Undo or Ctrl+Z |
+| Redo an audio edit | Sample > Redo, Ctrl+Y or Ctrl+Shift+Z |
+| Discard the working edits | Sample > Discard edits... |
+| Export whole sample or selection to a new WAV | Sample > Export WAV... or Ctrl+E |
+| Cancel a background edit or export | Sample > Cancel processing |
 
 The preview uses the default Windows output device in WASAPI shared mode, at a
 fixed half-scale gain. No recording input is opened. Device selection and adjustable
@@ -145,8 +163,94 @@ metadata is skipped. Audio is streamed through bounded read-ahead rather than
 loading entire recordings.
 
 The current folder list is not a persistent catalogue. It does not watch for
-external changes; reopen the folder to refresh it. Preview and region selection
-do not modify audio or files.
+external changes; reopen the folder to refresh it. A successful export to the
+displayed local folder refreshes the listing automatically in the background,
+without changing the selected sample or discarding edits. Exports elsewhere do
+not change the current listing. Preview, region selection and
+working-session edits never modify source WAVs or ZIP packs.
+
+### Audio editing and WAV export (E1.1-E1.3)
+
+Choose **Sample > Gain...**, set **Gain dB** in the dialog, then choose **Apply**.
+Cancel closes the dialog without changing audio. A selection targets only that range;
+with no selection, gain applies to the whole sample. Both stereo channels use the
+same gain. The range is -60 to +24 dB; affected peaks above full scale are
+hard-clipped, not limited. Audio outside the selection and the sample's duration
+are unchanged. This is an audio edit, separate from the fixed playback volume.
+
+**Sample > Normalise...** sets the peak level of the current edited selection, or
+the whole sample without a selection. The target defaults to -1 dBFS and can be
+set from -60 to 0 dBFS. Both stereo channels use one gain, preserving their
+balance. This is peak normalisation, not RMS or loudness normalisation. Silent
+audio is left unchanged with a status message; normalising already-target audio
+does not add an undo step. Analysis and rendering run in the background.
+
+**Sample > Reverse** reverses frame order in the selection, or the whole sample
+without a selection. Stereo channels remain paired. Audio outside the selection,
+duration, sample rate and channel count are unchanged; a one-frame range is a
+no-op. Gain, normalisation, reverse and fades can be combined and undone in order.
+
+**Sample > Fade in...** and **Sample > Fade out...** offer **Linear** and
+**Equal-power** shapes, with Apply/Cancel. Linear uses a straight amplitude ramp;
+Equal-power uses a sine ramp that retains more level through the fade. Linear
+is the default. Apply remembers the shape for both directions during the session;
+Cancel does not change audio or the remembered choice.
+
+A fade spans the entire selection, or the whole sample without a selection.
+Select a shorter region for a shorter fade; there is no separate duration control.
+Both stereo channels use the same gain. Fade in starts at exactly zero and ends
+at full gain; fade out starts at full gain and ends at exactly zero. A one-frame
+range is unchanged with a status message. Affected audio is hard-clipped at full
+scale, as with gain. Audio outside the range, duration,
+sample rate and channel count stay unchanged. Exporting only part of a faded
+region keeps its existing envelope rather than stretching the fade to fit.
+
+Playback stops for an edit. Play then auditions the committed edited audio, using
+the existing region and loop controls. The waveform refreshes without changing a
+compatible zoom range or selection. Undo/Redo affects audio edits, not selection
+or navigation. **Sample > Discard edits...** confirms restoring the original and clearing history.
+Undoing all edits also returns to the original.
+
+**Sample > Export WAV...** writes the edited whole sample, or just the current selection, to a
+new WAV. It keeps the source sample rate, channels, bit depth and PCM/float
+encoding. Format conversions and crop are not implemented.
+Existing destinations are never overwritten, including the
+original WAV. ZIP entries export to ordinary files outside the pack. WAV metadata
+such as cue markers and embedded tags is not copied.
+
+Edits are session-only. Choosing another sample or folder discards the current
+edits and undo/redo history without a prompt, and cancels pending processing.
+Export first if you want to keep the edited audio. Originals remain unchanged.
+Exporting a selection does not mark the rest of the edited sample as exported.
+A whole export keeps undo/redo available until you navigate away. Quitting with
+unexported edits or running processing still requires confirmation.
+
+Processing uses cancellable background jobs and temporary working audio. **Sample > Cancel processing**
+keeps the last committed audio and history. Source changes and export errors appear
+in the status line (hover for the full message). Failed exports can be retried with
+a new filename, or edits can be discarded.
+
+History is limited to 32 audio edits. Edited audition uses 32-bit floating-point
+working WAVs, at most 512 MiB each; retained readers share a limit of four files and
+1 GiB. Export renders from the original and edit history, preserving untouched
+integer samples rather than re-quantising the audition file. Output must fit a
+standard RIFF WAV; RF64 export is not supported. Limit errors keep existing edits.
+The gain dialog now contains only its controls and buttons; the complete slider
+track is visible in light and dark themes. The E1.3 incremental Debug app/test
+build, 588 waveform/menu/dialog/layout checks and 1,553 edit-session checks passed. These include
+rendered positive-track contrast of at least 3:1 against light/dark backgrounds,
+fade shapes/endpoints, linked stereo, mixed edit ordering, exact PCM32 and subset
+exports, compact-dialog Apply/Cancel and changed-target guards, and
+cancellation/history reset when switching samples.
+The waveform no longer repeats file-list metadata, and removing the row leaves
+no blank strip while retaining playback, selection and loop status.
+Native export/confirmation dialogs and audible edited playback were not exercised.
+
+The export-refresh and Escape follow-up passed an incremental Debug app/test
+build, 386 sample-browser checks, 140 folder-navigation checks and 598
+waveform/menu/selection checks. Actual background exports were checked for
+automatic listing updates, metadata and retained source selection/history.
+No Release build or audio-device check was run for this follow-up.
 
 ## Minimum Windows toolchain, without the Visual Studio IDE
 

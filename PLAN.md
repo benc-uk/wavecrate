@@ -1,6 +1,6 @@
 # WaveCrate development plan
 
-Updated: 2026-11-22.
+Updated: 2026-12-06.
 
 ## Goal
 
@@ -28,13 +28,14 @@ users to import or extract whole libraries.
 | M3 | File management | Withdrawn | M1.1 | Removed after implementation; not scheduled |
 | M4 | ZIP libraries and preview cache | Done | M2 | Browse ZIP entries as folders without whole-pack extraction; preview via per-entry temporary files; bounded cache and safe invalidation |
 | M5 | Scale, recovery and distribution | Planned | M4 | Representative large-folder checks, device/drive-loss recovery and a clean-machine release check |
-| E1 | Sample editing (deferred epic) | Planned | M2.2 | Whole-sample and selected-region manipulation, precision editing tools and safe save/export; implement later |
+| E1 | Sample editing | In progress | M2.2 | E1.1-E1.3 delivered; conversion and precision tools remain separate steps |
 | E2 | Catalogue and curation (deferred epic) | Planned | M1.1 | Persistent catalogue, indexing and search; tags, favourites, ratings, notes, collections and saved regions; implement later |
 
 Dependencies describe technical
 requirements, not a promise to implement everything in one pass.
 M2.1 adds the viewport navigation used by M2.2.
-E1 and E2 are deliberately deferred. Neither is a prerequisite for M4 or M5.
+E1.1-E1.3 are implemented. E1.4 onward and all of E2 remain deferred.
+Neither epic is a prerequisite for M4 or M5.
 Until E2 is scheduled, browsing is folder-based: the folder tree and per-folder
 sample lists are the only way to find samples.
 
@@ -75,7 +76,7 @@ region editing, ZIP support or file management.
 | Play/Stop, Up/Down selection, Enter/double-click and Space/Escape | Done |
 | Pending-play cancellation, selection replacement and clean shutdown | Done |
 | Malformed/truncated/unsupported WAV rejection with visible errors | Done |
-| File-list columns and selected-sample details: duration, size, channels, sample rate and bitrate | Done: background metadata, resizable columns and a separate waveform details row; Debug build and focused checks passed |
+| File-list metadata columns: duration, size, channels, sample rate and bitrate | Done: background metadata and resizable columns; duplicated waveform details removed |
 | Debug build, hardware-independent tests and native UI checks | Done |
 | Windows audio-session output, transport position, Stop and EOF smoke check | Done |
 | Release build and runtime dependency check | Done: only Windows system DLL imports |
@@ -197,7 +198,8 @@ AGENTS.md rather than running the whole chain or a full UI validation suite.
 ## M3: file management (withdrawn)
 
 Copy, move and rename with an operation history was implemented and then removed
-because the controls did not fit the browser. WaveCrate does not change files.
+because the controls did not fit the browser. WaveCrate does not copy, move or
+rename existing files; E1.1 exports edited audio to new files.
 Revisit file organisation only when explicitly requested, with a new design.
 
 ## M4: ZIP libraries and preview cache
@@ -221,39 +223,180 @@ showing its ancestors before the other drives. Missing or
 unreadable locations, including a removed ZIP subfolder, fall back directly to
 Windows home. This is navigation state, not a catalogue or persistent audio cache.
 
-## E1: sample editing (deferred epic)
+## E1: sample editing
 
-Implement later, only when explicitly requested. This epic gathers audio-content
-editing and its supporting tools rather than adding them to the waveform browsing
-milestones. Break it into small delivery steps when it is scheduled.
+Split the epic into **audio edits** and **export conversions**. Audio edits target
+the selected [startFrame, endFrame) range, or the whole sample with no selection.
+The initial edits preserve duration, sample rate and channel count, and leave audio
+outside the selection unchanged. Export conversions apply to the entire output,
+whether exporting the whole sample or just a selection.
 
-Editing must support both the whole sample and a selected region. Define how
-operations affect audio outside the selection, duration, channel layout and saved
-region positions before implementing each operation.
+| Step | Scope | Status | Depends on |
+| --- | --- | --- | --- |
+| E1.1 | Working edit session, gain, audition, undo/redo, discard and safe new-WAV export | Done | M2.2, M4 for ZIP sources |
+| E1.2 | Peak normalisation to a chosen dBFS target and reverse | Done | E1.1 |
+| E1.3 | Fade in and fade out, with explicit fade shapes | Done | E1.1 |
+| E1.4 | Export sample-rate, channel and bit-depth conversions | Planned | E1.1 |
+| E1.5 | Crop/remove, sample-level zoom and zero-crossing snap | Planned | E1.1 |
 
-| Feature | Intended scope |
-| --- | --- |
-| Crop/trim | Keep or remove audio using the selected boundaries |
-| Normalisation | Normalise the whole sample or selected audio to a chosen target |
-| Amplification/gain | Increase or reduce the level of the target audio |
-| Reverse | Reverse the whole sample or selected region |
-| Zero-crossing snap | Snap selection/edit boundaries to suitable zero crossings |
-| Precision zoom | Zoom-to-selection and sample-level detail for accurate editing |
-| Stereo to mono | Convert or mix channels, with explicit whole-sample and partial-region behaviour |
-| Save/export | Write edited audio or a selected region to a new WAV |
-| Export sample rate | Optionally resample on export to a chosen rate, such as 44.1, 22.05 or 11.025 kHz or lower; default keeps the source rate |
-| Further manipulation | Gather and scope additional operations when the epic is scheduled |
+Gain is included in E1.1 at the user's request so the edit-session foundation is
+usable end to end, rather than exposing undo/redo without any audio operation.
+E1.2 adds only peak normalisation and reverse; no later E1 step or catalogue
+groundwork is included.
 
-Preserve original files by default. Define preview, undo/redo and safe save/export
-behaviour before implementation, including explicit handling of filename collisions.
-Keep lengthy processing off the UI and audio callback threads.
+Editing commands live in a **Sample** menu in the application menu bar, not a
+permanent row of buttons. Gain opens a compact dialog with a gain control and
+Apply/Cancel buttons, without help text. The complete track, including the unfilled
+positive side, contrasts with light and dark backgrounds. Apply confirms the edit
+and Cancel changes nothing. Undo, Redo, Discard edits, Export WAV and Cancel processing remain
+available according to session state. Existing shortcuts are retained; Alt+S or
+F10 opens the menu. The menu refactor's incremental Debug app/test build and 540
+focused menu/dialog/waveform/layout checks passed, including gain Apply/Cancel,
+changed-target rejection and command enablement. The Debug window opened and
+closed cleanly. Export/confirmation dialogs and audible playback were not retested.
 
-Existing M2.1 zoom/pan remains a browsing feature; E1 adds editing-focused precision.
-Normalisation mode, gain/clipping policy, mono mixing rules, partial-region channel
-conversion, export resampling quality, anti-alias filtering, the lowest supported
-rate, how saved region frame positions map to the new rate, and detailed editing
-controls are decisions for this future epic.
+### E1.1 acceptance
+
+- Apply gain from -60 to +24 dB to the selection, or the whole sample with no
+  selection. Apply the same gain to both stereo channels. Hard-clip affected
+  samples at full scale; changing gain must not alter audio outside the range.
+- Audition committed edited audio using the existing transport and loops. Refresh
+  waveform peaks while preserving compatible viewport and selection positions.
+- Undo/redo audio edits, drop the redo branch on a new edit, and explicitly
+  discard the working session to restore the original.
+- Process and export in bounded, cancellable background jobs. Retain active source
+  and working-file leases; never process a whole recording on the UI/audio thread
+  or load it all into memory.
+- Export the current whole sample or selection to a new WAV, keeping source rate,
+  channels, bit depth and integer PCM/32-bit float encoding. Do not overwrite any
+  destination, original WAV or ZIP. Publish the finished output only on success.
+- Expose malformed input, changed sources, limits, write failures and collisions
+  as visible errors; failed/cancelled edits must preserve committed history.
+- Keep sample and folder navigation available after edits and during processing.
+  Navigating away discards the working edits and history without prompting, and
+  cancels pending jobs. Preserve originals; export first to retain edited audio.
+  Confirm quitting with unexported edits or running processing.
+
+The gain/navigation follow-up Debug build, 549 focused UI checks and 557
+edit-session checks passed. Rendered positive-track contrast is at least 3:1
+against light/dark backgrounds; the gain dialog has no help text; browsing remains
+enabled during edits and processing; changing samples resets history and cancels
+the previous render. A pending export chooser cannot export a newly selected
+sample accidentally. Native export/confirmation dialogs and audible playback
+were not exercised.
+
+The edit-session bounds are 32 audio edits, 4,096-frame read/write blocks,
+512 MiB per float32 working WAV, and at most four leased working files totalling
+1 GiB. Export uses original audio and operation history, preserving untouched
+integer values including PCM32 low bits. Output is standard RIFF, not RF64.
+WAV metadata chunks are not copied.
+
+Initial E1.1 verification: the incremental Debug app/test build passed.
+Focused edit-session checks (556),
+waveform/navigation/layout checks (973) and shared WAV-preview regressions (361)
+passed. These cover edited audio values, PCM/float formats and PCM32 low bits,
+selection boundaries, history, collisions, changed/deleted originals, cancellation,
+leases, control routing and preserved waveform space. The Debug window opened,
+responded and closed cleanly. Native export/confirmation dialogs and audible
+edited playback were not exercised. No Release build or full suite was run.
+
+Existing overview zoom/pan remains unchanged. E1.5 adds editing-focused precision.
+E1.4 must define mono mixing/channel extraction, dithering, resampling quality,
+anti-alias filtering, the lowest supported rate and frame-position mapping.
+E1.3 fade policies are defined below.
 Catalogue curation belongs to E2.
+
+### E1.2: peak normalisation and reverse
+
+- Add **Normalise...** and **Reverse** to the existing Sample menu, without a new
+  toolbar or permanent control row. The normalisation dialog remains compact:
+  target dBFS and Apply/Cancel, with no help-text block.
+- Peak normalisation measures the current edited target audio and applies one
+  scalar gain across both stereo channels. Default target is -1 dBFS; supported
+  targets are -60 to 0 dBFS. Larger peaks outside a selection do not affect its
+  target level. Silent or already-target audio is an explicit no-op that does
+  not discard redo history. This is not RMS or loudness normalisation.
+- Reverse reverses frame order inside the selected [startFrame, endFrame) range,
+  or the whole recording with no selection. Keep channels paired and audio
+  outside the range unchanged. A one-frame range is a no-op.
+- Preserve duration, rate, channels, selection and compatible waveform viewport.
+  Both operations share the current 32-edit history, audition and safe export.
+  Export must preserve exact integer values when a reverse only reorders PCM,
+  including PCM32 low bits. Mixed reverse/gain/normalise edits must respect order.
+- Use bounded, cancellable background reads for analysis and rendering. Failed or
+  cancelled jobs retain committed history/audio; navigation drops working edits
+  as in E1.1. Preserve source and cache leases, source-revision checks, format
+  preservation, cache limits and atomic no-overwrite output.
+
+The incremental Debug app/test build passed. Edit-session checks (946) and
+waveform/menu/dialog/layout checks (518) passed. Cases cover whole/selected
+operations across read-block boundaries, linked stereo peaks, measured targets,
+quiet/subnormal audio, no-op/redo preservation, mixed edit ordering and clipping,
+exact reversed PCM32 export, history/export state, errors and cancellation.
+The compact target dialog's Apply/Cancel behaviour and separate remembered
+gain/normalisation levels were checked in process. Native export/confirmation
+dialogs and audible edited playback were not exercised. No Release build or full
+suite was run.
+
+### E1.3: fade in and fade out
+
+- Add **Fade in...** and **Fade out...** to the existing Sample menu. Use a
+  compact Shape selector with Apply/Cancel, not a new toolbar or help-text block.
+  Default to Linear; remember the last applied shape for both directions during
+  the session. Cancel changes neither audio nor the remembered shape.
+- Span the selected [startFrame, endFrame) range, or the whole sample without a
+  selection. There is no separate fade-duration control. Apply the same
+  frame-by-frame gain to both stereo channels, keeping duration, rate, channels
+  and audio outside the range unchanged.
+- Offer Linear amplitude and Equal-power sine shapes. For N frames, use
+  `t = (frame - startFrame) / (N - 1)`. Linear fade in/out uses `t` / `1 - t`;
+  Equal-power uses `sin(pi * t / 2)` / `sin(pi * (1 - t) / 2)`. Set the endpoint
+  gains to exactly 0 and 1. A one-frame range is an explicit no-op that retains
+  redo history. Affected audio is hard-clipped at full scale, as with gain.
+- Share the bounded, cancellable edit jobs, 32-operation history, audition,
+  waveform refresh and safe format-preserving export. Fades must respect edit
+  order when mixed with gain, normalisation and overlapping reverses. Exporting
+  part of a faded range must retain the original fade coordinates, not stretch
+  the fade over the exported range. Preserve untouched PCM values and unaltered
+  full-gain endpoint values, including PCM32 low bits.
+- Failed/cancelled edits retain committed audio/history. Reject changed dialog
+  targets with a visible status message. Navigation still discards edits and
+  cancels processing; originals and ZIPs remain read-only.
+
+The incremental Debug app/test build, 1,553 edit-session checks and 588
+waveform/menu/dialog/layout checks passed. Cases cover whole/selected mono/stereo
+shapes across read blocks, exact endpoints, one-frame no-op/redo and history
+limits, mixed edit ordering, exact PCM32 untouched/unity values and subset
+export coordinates, invalid input, changed sources, cancellation and stale
+completion. The compact dialogs were exercised in process, including Apply,
+Cancel, shape memory, command enablement and changed-target rejection. Native
+export/confirmation dialogs and audible edited playback were not retested.
+No Release build or full suite was run. Conversion, crop, sample-level zoom and
+catalogue work remain out of scope.
+
+### Editing/browser follow-up: export refresh and Escape
+
+Done in Debug. A successful export to the displayed local folder starts a
+background list refresh. Existing rows remain usable while scanning; the selected
+file is retained by path when rows reorder, without reloading it or discarding
+working edits/history. Metadata loads normally for the new export. Exports to
+other folders and failed exports do not refresh the current list. Navigating
+away cancels the pending refresh. This is not filesystem watching or catalogue
+indexing.
+
+Escape clears the waveform region, stops playback and rewinds, including when
+the sample list has focus. It preserves edits, zoom/pan and the Loop toggle.
+The Stop button keeps the region; right-drag panning remains unchanged.
+
+The incremental Debug app/test build, 386 sample-browser checks, 140
+folder-navigation checks and 598 waveform/menu/selection checks passed. Actual
+background export completion was checked through the layout and browser,
+including reordered rows, metadata, retained edit history, failures and
+exports elsewhere. Refresh checks cover selection changes during scanning,
+removed selected files and stale scans after navigation. Selection reset keeps
+the waveform viewport and updates region controls and loop badges.
+Native export dialogs and audible playback were not retested. No Release build
+or full suite was run.
 
 ## E2: catalogue and curation (deferred epic)
 
@@ -279,15 +422,22 @@ SQLite is not a build dependency until this epic is scheduled.
 
 The UI has three main areas: a full-width navigable waveform above a resizable
 folder-tree/sample-list split. Open sits beside the Folders heading. Play, Stop
-and playback position sit in a transport bar below the waveform, with sample
-format details on the right. Redundant waveform/filename and sample-list/path
+and playback position sit in a transport bar below the waveform, with selection
+and loop status. File metadata is shown only in the sample list; the duplicated
+details row below the waveform is removed without leaving an empty strip.
+Redundant waveform/filename and sample-list/path
 headings are removed; the list starts at its Name column header. There is no
 global toolbar or Up button.
+The details-row removal's incremental Debug app/test build and 487 focused
+waveform/menu/dialog/layout checks passed. File-list metadata is unchanged;
+playback/selection/loop status and minimum waveform space are retained, with no
+blank strip where the details row used to be.
 The folder-navigation UI and sample preview are present; M1.1 defines the
 opened-path and subfolder-navigation acceptance criteria. Base waveform rendering
-and navigation are implemented; editing controls are deferred.
+and navigation are implemented; E1.1 adds the first editing controls.
 M2.2 region selection, selection audition and whole-sample/selection looping are implemented.
-Audio editing and export are deferred to E1.
+E1.1/E1.2 editing/history/export commands use the Sample menu; E1.3 adds fade
+dialogs there. Crop and conversion tools remain deferred.
 The new layout is built in Debug; no Release rebuild or full UI validation suite
 is required for this iteration.
 
@@ -301,7 +451,8 @@ is required for this iteration.
 | Preview | WASAPI play/stop/seek, keyboard audition, safe source switching and whole-sample/selection looping now; device/volume controls later | In progress |
 | Waveforms | Session-cached overview, zoom/pan and playback cursor implemented; persistent summaries and sample-level detail later | In progress |
 | Regions | 64-bit frame selection, audition and loop implemented (M2.2); named regions in E2; export in E1 | In progress |
-| Audio editing | Whole-sample/region crop, normalise, gain, reverse, zero-crossing snap, precision zoom, mono conversion and save/export with optional sample-rate conversion | Planned (deferred E1) |
+| Audio editing | Gain, peak normalise, reverse, shaped fades, working-session audition/history and format-preserving new-WAV export; crop and precision tools later | Implemented (E1.1-E1.3); further steps planned |
+| Export conversions | Sample rate, stereo-to-mono/channel extraction, bit depth and dithering | Planned (E1.4) |
 | Curation | Bulk tags, ratings, favourites, notes and collections without copying files | Planned (deferred E2) |
 | File operations | Copy/move/rename (M3) removed; not scheduled | Withdrawn |
 | Duplicate review | Exact-file hashes on demand, then optional deeper comparison; no automatic deletion | Planned (deferred E2) |
@@ -322,6 +473,7 @@ do not create empty frameworks in M0.
 | Catalogue (E2) | SQLite schema, FTS5 search, metadata, stable IDs and user curation |
 | Indexer (E2) | Filesystem discovery, reconciliation and background analysis |
 | Preview engine | Playback, resampling, output selection and bounded region transport |
+| Edit session (E1.1-E1.3) | Bounded audio-edit history, background analysis/rendering and safe WAV export |
 | Sample sources/cache | Resolve local files and ZIP entries to playable files; own temporary cache lifetimes |
 
 Keep the database local even when samples are on network storage. Use short
@@ -354,7 +506,7 @@ user-confirmed metadata.
 
 - VSTs, plug-in hosting, plug-in builds and other DAW integration.
 - A full audio workstation or effects rack. Audio manipulation is limited to the
-  deferred E1 epic, with original files preserved by default.
+  requested E1 delivery steps, with original files preserved.
 - Cloud accounts, synchronisation, AI classification and similarity search in the
   initial version.
 - Cross-platform support in the first release.

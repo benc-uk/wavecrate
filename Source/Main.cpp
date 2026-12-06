@@ -91,6 +91,14 @@ public:
 
     void systemRequestedQuit() override
     {
+        if (mainWindow != nullptr)
+        {
+            if (auto* content = dynamic_cast<MainComponent*>(mainWindow->getContentComponent()))
+            {
+                content->requestClose([] { juce::JUCEApplication::getInstance()->quit(); });
+                return;
+            }
+        }
         quit();
     }
 

@@ -16,6 +16,7 @@ public:
     ~SampleBrowser() override;
 
     void openFolder(const juce::File& folder);
+    void refreshAfterExport(const juce::File& exportedFile);
     void openZipFolder(const juce::File& file, const ZipFolder* listing);
     void setArchiveMetadata(const ZipEntry& entry, double duration, double rate, unsigned int channels, unsigned int bits);
     juce::File getCurrentFolder() const;

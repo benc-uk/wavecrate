@@ -16,8 +16,9 @@ and ZIP sample packs. It is a standalone application, not a DAW or plug-in.
   the user's requested scope, not later milestones automatically.
 - M2/M2.1 provide cached waveform overviews, zoom, pan and seeking. Region selection,
   looping and export remain separate milestones and must not be added unless requested.
-- E1 (sample editing) and E2 (catalogue, search, tags, collections and saved regions)
-  are deferred epics. Do not implement them, or add catalogue groundwork, unless requested.
+- E1.1-E1.3 sample editing is implemented. Remaining E1 steps and E2 (catalogue,
+  search, tags, collections and saved regions) are deferred. Do not implement
+  them, or add catalogue groundwork, unless requested.
 - M4 uses pinned static libzip and zlib. SQLite with FTS5 is deferred to E2.
 - Read README.md and PLAN.md before making changes. Keep their status accurate.
 
@@ -30,12 +31,14 @@ and ZIP sample packs. It is a standalone application, not a DAW or plug-in.
   `ZipSamples.*` lists archive entries and manages the session cache; `AudioPreview.*`
   streams playback; `ValidatedWavReader.h` validates and reads WAV data;
   `WaveformData.*` generates and caches overview peaks; `WaveformView.*` draws
-  and handles waveform navigation and regions; `DesktopLayout.*` owns pane layout.
+  and handles waveform navigation and regions; `EditSession.*` owns background
+  audio rendering, analysis, history and safe export; `DesktopLayout.*` owns pane layout.
 - Focused test map: `WaveformNavigationTests.cpp` covers viewport behaviour,
   `WaveformDataTests.cpp` covers peak generation and caching,
   `AudioPreviewTests.cpp` covers playback, `PreviewCommandsTests.cpp` covers
   command routing, and `FolderNavigationTests.cpp` / `SampleBrowserTests.cpp`
-  cover browsing. All are built into `WaveCrateTests` and run by
+  cover browsing. `EditSessionTests.cpp` covers audio edits/history and safe export.
+  All are built into `WaveCrateTests` and run by
   `ctest --preset windows-debug`.
 - Use CMake-style forward slashes inside CMake source paths. Use Windows paths for
   shell commands; JUCE's CMake wrappers can re-parse backslash escapes.

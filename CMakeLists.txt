@@ -49,6 +49,8 @@ add_library(WaveCrateCore STATIC
     Source/LibraryTree.cpp
     Source/AudioPreview.h
     Source/AudioPreview.cpp
+    Source/EditSession.h
+    Source/EditSession.cpp
     Source/SampleBrowser.h
     Source/SampleDetails.h
     Source/SampleBrowser.cpp
@@ -126,6 +128,7 @@ if(BUILD_TESTING)
         Tests/FolderNavigationTests.cpp
         Tests/ZipSamplesTests.cpp
         Tests/AudioPreviewTests.cpp
+        Tests/EditSessionTests.cpp
         Tests/WaveformDataTests.cpp
         Tests/WaveformNavigationTests.cpp
     )

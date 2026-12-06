@@ -7,6 +7,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace wavecrate
@@ -106,6 +107,101 @@ public:
 
     void runTest() override
     {
+        testCase("Successful exports refresh the displayed folder without replacing the edited selection", [this]
+        {
+            NavigationTestFolder fixture;
+            if (!require(fixture.created))
+                return;
+            const auto source = fixture.opened.getChildFile("root.wav");
+            expect(source.deleteFile());
+            {
+                std::unique_ptr<juce::OutputStream> stream = source.createOutputStream();
+                juce::WavAudioFormat format;
+                auto writer = format.createWriterFor(stream, juce::AudioFormatWriterOptions()
+                    .withSampleRate(48000.0).withNumChannels(1).withBitsPerSample(16));
+                if (!require(writer != nullptr))
+                    return;
+                juce::AudioBuffer<float> audio(1, 4800);
+                audio.clear();
+                expect(writer->writeFromAudioSampleBuffer(audio, 0, audio.getNumSamples()));
+            }
+            DesktopLayout layout;
+            auto* tree = folderBrowser(layout);
+            if (!require(tree != nullptr))
+                return;
+            auto& samples = layout.getSamples();
+            tree->setFolder(fixture.opened);
+            if (!require(waitForRoot(*tree, samples, fixture.opened, 1)))
+                return;
+
+            EditSession session;
+            int selections = 0;
+            samples.onSelectionChanged = [&](const SampleSource& next)
+            {
+                ++selections;
+                session.loadFile(next.local);
+            };
+            session.onStateChanged = [&] { layout.updateEditing(session.getSnapshot()); };
+            samples.selectRow(0);
+            if (!require(waitForNavigation([&] { return session.getSnapshot().state == EditSession::State::ready; })))
+                return;
+            session.applyGain({}, -6.0);
+            if (!require(waitForNavigation([&] { return session.getSnapshot().state == EditSession::State::ready; })))
+                return;
+            const auto edited = session.getSnapshot();
+            expect(edited.hasEdits && edited.canUndo);
+            const auto exported = fixture.opened.getChildFile("a-exported.wav");
+            session.exportTo(exported);
+            if (!require(waitForNavigation([&]
+            {
+                return session.getSnapshot().state == EditSession::State::ready
+                    && session.getSnapshot().lastExport == exported
+                    && !samples.isLoading() && samples.getNumFiles() == 2;
+            })))
+                return;
+            auto* table = findComponent<juce::TableListBox>(samples);
+            if (!require(table != nullptr))
+                return;
+            expectEquals(table->getSelectedRow(), 1, "The source stays selected when a new filename sorts before it");
+            expect(samples.getSelectedFile() == source);
+            expectEquals(selections, 1, "Export refresh must not reload the original or discard editing history");
+            const auto saved = session.getSnapshot();
+            expect(saved.auditionFile == edited.auditionFile && saved.hasEdits && saved.canUndo && !saved.needsExport);
+            auto* model = table->getTableListBoxModel();
+            expect(waitForNavigation([&]
+            {
+                return model->getCellTooltip(0, 1) == exported.getFullPathName()
+                    && model->getCellTooltip(0, 5) == "48 kHz";
+            }), "The new export must receive ordinary background metadata");
+            layout.updateEditing(saved);
+            expect(!samples.isLoading(), "Repeated state updates must not repeatedly rescan the folder");
+
+            session.exportTo(exported);
+            if (!require(waitForNavigation([&] { return session.getSnapshot().state == EditSession::State::error; })))
+                return;
+            expect(!samples.isLoading() && samples.getNumFiles() == 2 && samples.getSelectedFile() == source);
+
+            const auto elsewhere = fixture.child.getChildFile("exported.wav");
+            session.exportTo(elsewhere);
+            if (!require(waitForNavigation([&]
+            {
+                return session.getSnapshot().state == EditSession::State::ready
+                    && session.getSnapshot().lastExport == elsewhere;
+            })))
+                return;
+            expect(!samples.isLoading() && samples.getNumFiles() == 2 && samples.getSelectedFile() == source,
+                   "An export to another folder must not replace or rescan the current listing");
+            expectEquals(selections, 1);
+
+            samples.refreshAfterExport(exported);
+            tree->setFolder(fixture.child);
+            expect(waitForRoot(*tree, samples, fixture.child, 1));
+            expectEquals(samples.getNumFiles(), 2, "Navigation must discard a pending export refresh");
+            expect(samples.getSelectedFile() == juce::File());
+            samples.onSelectionChanged = {};
+            session.onStateChanged = {};
+        });
+
         testCase("Restart restores the selected real folder and falls back directly to home", [this]
         {
             NavigationTestFolder fixture;

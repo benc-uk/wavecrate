@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AudioPreview.h"
+#include "EditSession.h"
 #include "SampleBrowser.h"
 #include "WaveformData.h"
 
@@ -16,10 +17,13 @@ public:
 
     SampleBrowser& getSamples();
     void showFolderChooser();
+    void showSampleMenu();
     bool folderBrowserHasFocus() const;
     bool zoomToSelection();
+    void clearSelection();
     void updatePreview(const AudioPreview::Snapshot& snapshot);
-    void updateWaveform(const WaveformData::Snapshot& snapshot);
+    void updateWaveform(const WaveformData::Snapshot& snapshot, bool preserveNavigation = false);
+    void updateEditing(const EditSession::Snapshot& snapshot);
     void paint(juce::Graphics& graphics) override;
     void resized() override;
 
@@ -28,6 +32,15 @@ public:
     std::function<void(juce::int64)> onSeekRequested;
     std::function<void(juce::Range<juce::int64>)> onSelectionChanged;
     std::function<void(bool)> onLoopToggled;
+    std::function<void(double)> onGainRequested;
+    std::function<void(double)> onNormaliseRequested;
+    std::function<void()> onReverseRequested;
+    std::function<void(EditSession::FadeDirection, EditSession::FadeShape)> onFadeRequested;
+    std::function<void()> onUndoRequested;
+    std::function<void()> onRedoRequested;
+    std::function<void()> onDiscardRequested;
+    std::function<void()> onExportRequested;
+    std::function<void()> onCancelEditRequested;
 
 private:
     struct Impl;

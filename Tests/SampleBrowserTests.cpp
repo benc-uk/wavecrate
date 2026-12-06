@@ -234,6 +234,45 @@ public:
             expectEquals(model->getCellTooltip(0, 6), juce::String("1536.0 kb/s"));
         });
 
+        testCase("Export refresh keeps the live selection, but reports a selected file that disappears", [this]
+        {
+            BrowserTestFolder fixture;
+            expect(fixture.created);
+            if (!fixture.created)
+                return;
+            const auto first = fixture.root.getChildFile("b.wav");
+            const auto second = fixture.root.getChildFile("c.wav");
+            const auto exported = fixture.root.getChildFile("a.wav");
+            expect(writeBrowserWav(first, 1, 48000.0, 16, 48));
+            expect(writeBrowserWav(second, 1, 48000.0, 16, 48));
+            SampleBrowser browser;
+            browser.openFolder(fixture.root);
+            expect(waitForBrowser([&] { return !browser.isLoading(); }));
+            int selections = 0;
+            browser.onSelectionChanged = [&](const SampleSource&) { ++selections; };
+            expect(writeBrowserWav(exported, 1, 48000.0, 16, 48));
+            browser.refreshAfterExport(exported);
+            browser.selectRow(1);
+            expect(waitForBrowser([&] { return !browser.isLoading(); }));
+            expect(browser.getSelectedFile() == second, "A selection made during refresh must be retained");
+            expectEquals(selections, 1);
+            auto* list = sampleList(browser);
+            expect(list != nullptr);
+            if (!list)
+                return;
+            expectEquals(list->getSelectedRow(), 2);
+            expect(second.deleteFile());
+            browser.refreshAfterExport(exported);
+            expect(waitForBrowser([&] { return !browser.isLoading() && selections == 2; }));
+            expect(browser.getSelectedFile() == juce::File());
+            expectEquals(browser.getNumFiles(), 2);
+            browser.selectRow(-1);
+            browser.refreshAfterExport(exported);
+            expect(waitForBrowser([&] { return !browser.isLoading(); }));
+            expect(browser.getSelectedFile() == juce::File(), "Refresh must not select a sample automatically");
+            expectEquals(selections, 2);
+        });
+
         testCase("Only immediate WAV files are listed in case-insensitive filename order", [this]
         {
             BrowserTestFolder fixture;

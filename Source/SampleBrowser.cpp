@@ -572,6 +572,7 @@ struct SampleBrowser::Impl final : juce::TableListBoxModel, private juce::Timer
         entries.clear();
         list.updateContent();
         currentFolder = folder;
+        archiveFolder = archive;
         loading = true;
         setStatus("Loading WAV files...");
         scanner.request(archive ? juce::File() : folder);
@@ -624,6 +625,18 @@ struct SampleBrowser::Impl final : juce::TableListBoxModel, private juce::Timer
             callback({});
     }
 
+    void refreshAfterExport(const juce::File& exportedFile)
+    {
+        if (exportedFile == juce::File() || archiveFolder
+            || exportedFile.getParentDirectory() != currentFolder)
+            return;
+
+        loading = true;
+        setStatus("Refreshing WAV files...");
+        scanner.request(currentFolder);
+        startTimerHz(30);
+    }
+
     void setStatus(const juce::String& text, bool error = false)
     {
         hasError = error;
@@ -646,9 +659,27 @@ struct SampleBrowser::Impl final : juce::TableListBoxModel, private juce::Timer
 
         if (publication.result.has_value())
         {
+            const auto selectedFile = sourceAt(selectedRow).local;
+            list.setSelectedRows({}, juce::dontSendNotification);
             loading = false;
             entries = std::move(publication.result->entries);
+            selectedRow = -1;
+            if (selectedFile != juce::File())
+            {
+                const auto found = std::find_if(entries.begin(), entries.end(), [&](const SampleEntry& entry)
+                {
+                    return entry.source.local == selectedFile;
+                });
+                if (found != entries.end())
+                    selectedRow = static_cast<int>(std::distance(entries.begin(), found));
+                else
+                    postSelectionChanged(++selectionRevision, {});
+            }
             list.updateContent();
+            juce::SparseSet<int> selection;
+            if (selectedRow >= 0)
+                selection.addRange({ selectedRow, selectedRow + 1 });
+            list.setSelectedRows(selection, juce::dontSendNotification);
 
             if (publication.result->error.isNotEmpty())
                 setStatus(publication.result->error, true);
@@ -685,6 +716,7 @@ struct SampleBrowser::Impl final : juce::TableListBoxModel, private juce::Timer
     std::uint64_t selectionRevision = 0;
     bool loading = false;
     bool hasError = false;
+    bool archiveFolder = false;
     FolderScanner scanner;
     juce::Label statusLabel;
     SampleList list;
@@ -709,6 +741,12 @@ void SampleBrowser::openFolder(const juce::File& folder)
 {
     assertMessageThread();
     impl->openFolder(folder);
+}
+
+void SampleBrowser::refreshAfterExport(const juce::File& exportedFile)
+{
+    assertMessageThread();
+    impl->refreshAfterExport(exportedFile);
 }
 
 void SampleBrowser::openZipFolder(const juce::File& file, const ZipFolder* listing)

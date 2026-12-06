@@ -13,7 +13,7 @@ public:
     WaveformView();
     ~WaveformView() override;
 
-    void setWaveform(const WaveformData::Snapshot& snapshot);
+    void setWaveform(const WaveformData::Snapshot& snapshot, bool preserveNavigation = false);
     void setChannelDisplayMode(ChannelDisplayMode mode);
     void setPlaybackPosition(double seconds);
     void zoomIn();

@@ -1,7 +1,7 @@
 ---
 name: wavecrate-develop
 description: Develop and verify a requested WaveCrate feature or fix, using agents only when independent implementation work warrants it.
-disable-model-invocation: true
+disable-model-invocation: false
 ---
 
 # WaveCrate development

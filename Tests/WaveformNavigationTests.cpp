@@ -160,6 +160,45 @@ public:
             expect(!view.canZoomIn() && !view.canZoomOut());
         }
 
+        beginTest("Edited waveform replacement keeps navigation only for compatible audio");
+        {
+            WaveformView view;
+            view.setSize(500, 200);
+            view.setWaveform(navigationWaveform());
+            view.zoomIn();
+            view.setSelection({ 300, 400 });
+            int callbacks = 0;
+            view.onSelectionChanged = [&](juce::Range<juce::int64>) { ++callbacks; };
+            view.setWaveform(navigationWaveform(), true);
+            expectRange(view, 256, 768);
+            expectSelection(view, 300, 400);
+            view.setWaveform(navigationWaveform(2048), true);
+            expectRange(view, 0, 2048);
+            expectSelection(view, 0, 0);
+            expectEquals(callbacks, 0);
+
+            DesktopLayout layout;
+            auto* display = findComponent<WaveformView>(layout);
+            expect(display != nullptr);
+            if (display == nullptr)
+                return;
+            layout.updateWaveform(navigationWaveform());
+            AudioPreview::Snapshot preview;
+            preview.region = { 300, 400 };
+            layout.updatePreview(preview);
+            layout.updateWaveform(navigationWaveform());
+            display->zoomIn();
+            WaveformData::Snapshot loading;
+            loading.state = WaveformData::State::loading;
+            layout.updateWaveform(loading, true);
+            expectSelection(*display, 300, 400);
+            expect(!display->isEnabled());
+            layout.updateWaveform(navigationWaveform(), true);
+            expectRange(*display, 256, 768);
+            expectSelection(*display, 300, 400);
+            expect(display->isEnabled());
+        }
+
         beginTest("Zoom to selection preserves regions and respects overview resolution");
         {
             WaveformView view;
@@ -598,14 +637,14 @@ public:
             expect(!hasWaveformAt(image, 29, 170));
         }
 
-        beginTest("Sample details use ready preview metadata and retain full-sample duration");
+        beginTest("Transport retains playback and selection status without repeating file metadata");
         {
             DesktopLayout layout;
             layout.setSize(1280, 800);
-            auto* details = findComponent<juce::Label>(layout, "Sample details");
             auto* position = findComponent<juce::Label>(layout, "Playback position");
-            expect(details != nullptr && position != nullptr);
-            if (details == nullptr || position == nullptr)
+            expect(findComponent<juce::Label>(layout, "Sample details") == nullptr);
+            expect(position != nullptr);
+            if (position == nullptr)
                 return;
 
             int callbacks = 0;
@@ -619,115 +658,93 @@ public:
             snapshot.durationSeconds = 125.125;
             snapshot.positionSeconds = 1.0;
             snapshot.sampleRate = 44100.0;
-            snapshot.channels = 2;
-            snapshot.bitDepth = 24;
-            snapshot.fileSizeBytes = (juce::int64(1) << 33) + 123;
             snapshot.region = { 44100, 88200 };
             snapshot.loopEnabled = true;
             layout.updatePreview(snapshot);
-            const auto expected = juce::String("Duration: 2:05.125   Size: ")
-                + juce::File::descriptionOfSizeInBytes(snapshot.fileSizeBytes)
-                + "   Channels: 2   Sample rate: 44.1 kHz   Bit depth: 24 bit"
-                  "   Audio bitrate: 2116.8 kb/s";
-            expectEquals(details->getText(), expected);
-            expectEquals(details->getTooltip(), expected);
-            expectEquals(details->getDescription(), expected);
             expect(position->getText().contains("0:01 / 2:05"));
             expect(position->getText().contains("Selection 0:01.000-0:02.000"));
             expect(position->getText().contains("Loop: selection"));
+            expectEquals(position->getTooltip(), position->getText());
 
             snapshot.state = AudioPreview::State::playing;
-            snapshot.positionSeconds = 1.5;
+            snapshot.positionSeconds = 2.5;
             layout.updatePreview(snapshot);
-            expectEquals(details->getText(), expected);
+            expect(position->getText().contains("0:02 / 2:05"));
 
-            snapshot.sampleRate = 48000.0;
-            snapshot.channels = 1;
-            snapshot.bitDepth = 16;
-            snapshot.durationSeconds = 0.375;
-            snapshot.fileSizeBytes = 1024;
             snapshot.region = {};
             layout.updatePreview(snapshot);
-            expectEquals(details->getText(),
-                         juce::String("Duration: 0:00.375   Size: ")
-                         + juce::File::descriptionOfSizeInBytes(1024)
-                         + "   Channels: 1   Sample rate: 48 kHz   Bit depth: 16 bit"
-                           "   Audio bitrate: 768.0 kb/s");
             expect(position->getText().contains("Loop: whole sample"));
-
-            snapshot.sampleRate = 8000.0;
-            snapshot.bitDepth = 8;
-            snapshot.fileSizeBytes = 0;
+            expect(!position->getText().contains("Selection"));
+            snapshot.loopEnabled = false;
             layout.updatePreview(snapshot);
-            expect(details->getText().contains("Size: " + juce::File::descriptionOfSizeInBytes(0)));
-            expect(details->getText().contains("Sample rate: 8 kHz"));
-            expect(details->getText().contains("Audio bitrate: 64.0 kb/s"));
+            expect(!position->getText().contains("Loop"));
+            layout.updatePreview({});
+            expectEquals(position->getText(), juce::String("--:-- / --:--"));
             expectEquals(callbacks, 0);
         }
 
-        beginTest("Loading, empty and error previews clear stale sample details");
+        beginTest("Clearing selection resets region controls and badges without changing waveform navigation or loop mode");
         {
             DesktopLayout layout;
-            auto* details = findComponent<juce::Label>(layout, "Sample details");
-            expect(details != nullptr);
-            if (details == nullptr)
+            layout.setSize(1280, 800);
+            layout.updateWaveform(navigationWaveform(480000, 1000));
+            auto* view = findComponent<WaveformView>(layout);
+            auto* position = findComponent<juce::Label>(layout, "Playback position");
+            expect(view != nullptr && position != nullptr);
+            if (!view || !position)
                 return;
-            expect(details->getText().isEmpty());
-            AudioPreview::Snapshot snapshot;
-            snapshot.durationSeconds = 12.0;
-            snapshot.sampleRate = 96000.0;
-            snapshot.channels = 2;
-            snapshot.bitDepth = 32;
-            snapshot.fileSizeBytes = 123456;
-            for (const auto state : { AudioPreview::State::loading, AudioPreview::State::empty,
-                                      AudioPreview::State::error })
+            AudioPreview::Snapshot preview;
+            preview.state = AudioPreview::State::playing;
+            preview.sampleRate = 48000.0;
+            preview.durationSeconds = 10.0;
+            preview.positionSeconds = 5.0;
+            preview.region = { 48000, 96000 };
+            preview.loopEnabled = true;
+            layout.updatePreview(preview);
+            view->setSelection(preview.region);
+            view->zoomIn();
+            const auto visible = view->getVisibleFrameRange();
+            int selectionChanges = 0, transportChanges = 0;
+            layout.onSelectionChanged = [&](juce::Range<juce::int64> region)
             {
-                snapshot.state = AudioPreview::State::ready;
-                layout.updatePreview(snapshot);
-                expect(details->getText().contains("Audio bitrate: 6144.0 kb/s"));
-                snapshot.state = state;
-                layout.updatePreview(snapshot);
-                expect(details->getText().isEmpty());
-                expect(details->getTooltip().isEmpty());
-                expect(details->getDescription().isEmpty());
-            }
-            snapshot.state = AudioPreview::State::ready;
-            snapshot.durationSeconds = std::numeric_limits<double>::quiet_NaN();
-            snapshot.sampleRate = std::numeric_limits<double>::infinity();
-            snapshot.channels = 0;
-            snapshot.bitDepth = 0;
-            snapshot.fileSizeBytes = -1;
-            layout.updatePreview(snapshot);
-            expectEquals(details->getText(),
-                         juce::String("Duration: -   Size: -   Channels: -   Sample rate: -"
-                                      "   Bit depth: -   Audio bitrate: -"));
-            snapshot.sampleRate = 48000.0;
-            snapshot.channels = 2;
-            layout.updatePreview(snapshot);
-            expect(details->getText().contains("Sample rate: 48 kHz"));
-            expect(details->getText().contains("Audio bitrate: -"));
+                expect(region.isEmpty());
+                ++selectionChanges;
+            };
+            layout.onPlayRequested = [&] { ++transportChanges; };
+            layout.onStopRequested = [&] { ++transportChanges; };
+            layout.onLoopToggled = [&](bool) { ++transportChanges; };
+            layout.clearSelection();
+            expect(view->getSelection().isEmpty());
+            expect(view->getVisibleFrameRange() == visible);
+            expect(!layout.zoomToSelection());
+            expect(!position->getText().contains("Selection"));
+            expect(position->getText().contains("Loop: whole sample"));
+            expectEquals(selectionChanges, 1);
+            layout.clearSelection();
+            expectEquals(selectionChanges, 1, "Clearing an empty selection must not report another change");
+            expectEquals(transportChanges, 0, "The caller owns stopping playback; clearing must not toggle looping");
         }
 
-        beginTest("The dedicated details row preserves waveform space and keeps controls separate");
+        beginTest("Waveform and transport use the available pane without a metadata row or blank gap");
         {
             DesktopLayout layout;
-            auto* details = findComponent<juce::Label>(layout, "Sample details");
             auto* position = findComponent<juce::Label>(layout, "Playback position");
             auto* view = findComponent<WaveformView>(layout);
-            expect(details != nullptr && position != nullptr && view != nullptr);
-            if (details == nullptr || position == nullptr || view == nullptr)
+            expect(position != nullptr && view != nullptr);
+            if (position == nullptr || view == nullptr)
                 return;
             for (const auto size : { juce::Point<int>(720, 480), juce::Point<int>(1280, 800) })
             {
                 layout.setSize(size.x, size.y);
-                auto* pane = details->getParentComponent();
-                expect(pane == position->getParentComponent() && pane == view->getParentComponent());
-                expect(details->getY() >= view->getBottom());
-                expect(details->getBottom() <= position->getY());
-                expectEquals(details->getHeight(), 26);
+                auto* pane = view->getParentComponent();
+                expect(pane == position->getParentComponent());
+                expect(position->getY() >= view->getBottom());
+                expect(position->getY() - view->getBottom() <= 8,
+                       "Removing the details row must reclaim its space, not leave a blank strip");
                 expect(view->getHeight() >= 89, "The pane must retain its minimum waveform drawing height");
                 if (size.x == 1280)
-                    expect(view->getHeight() >= 145, "The default waveform height must remain close to 161 px");
+                    expect(view->getHeight() >= 145, "The default waveform height must remain close to 161 px; got "
+                                                   + juce::String(view->getHeight()));
                 expect(position->getWidth() >= juce::GlyphArrangement::getStringWidth(
                            position->getFont(), "--:-- / --:--") + 10.0f);
                 for (auto* child : pane->getChildren())
@@ -741,11 +758,355 @@ public:
                                    child->getName() + " must not overlap " + other->getName());
                 }
             }
-            auto* pane = details->getParentComponent();
-            pane->setSize(pane->getWidth(), 171);
+            auto* pane = view->getParentComponent();
+            pane->setSize(pane->getWidth(), 145);
             expectEquals(view->getHeight(), 89);
-            expect(details->getY() >= view->getBottom());
-            expect(details->getBottom() <= position->getY());
+            expect(position->getY() >= view->getBottom());
+        }
+
+        beginTest("The Sample menu gates edit commands without blocking browsing");
+        {
+            DesktopLayout layout;
+            layout.setSize(720, 480);
+            auto* bar = findComponent<juce::MenuBarComponent>(layout, "Application menu");
+            auto* view = findComponent<WaveformView>(layout);
+            expect(bar != nullptr && bar->getModel() != nullptr && view != nullptr);
+            if (!bar || !bar->getModel() || !view)
+                return;
+            auto& model = *bar->getModel();
+            expectEquals(model.getMenuBarNames().joinIntoString(","), juce::String("Sample"));
+            expect(bar->getBottom() <= view->getParentComponent()->getY());
+            expect(findComponent<juce::Slider>(layout, "Edit gain") == nullptr);
+            for (const auto& caption : { "Apply gain", "Undo", "Redo", "Discard", "Export...", "Cancel" })
+                expect(findComponent<juce::TextButton>(layout, caption) == nullptr,
+                       juce::String(caption) + " must not occupy the waveform pane");
+            const auto item = [&](const juce::String& caption)
+            {
+                const auto menu = model.getMenuForIndex(0, "Sample");
+                for (juce::PopupMenu::MenuItemIterator it(menu); it.next();)
+                    if (it.getItem().text == caption)
+                        return it.getItem();
+                return juce::PopupMenu::Item();
+            };
+            expect(item("Gain...").itemID > 0 && !item("Gain...").isEnabled);
+            expect(item("Normalise...").itemID > 0 && !item("Normalise...").isEnabled);
+            expect(item("Reverse").itemID > 0 && !item("Reverse").isEnabled);
+            expect(item("Fade in...").itemID > 0 && !item("Fade in...").isEnabled);
+            expect(item("Fade out...").itemID > 0 && !item("Fade out...").isEnabled);
+            EditSession::Snapshot edit;
+            edit.state = EditSession::State::ready;
+            layout.updateEditing(edit);
+            expect(item("Gain...").isEnabled && item("Export WAV...").isEnabled);
+            expect(item("Normalise...").isEnabled && item("Reverse").isEnabled);
+            expect(item("Fade in...").isEnabled && item("Fade out...").isEnabled);
+            expect(!item("Undo").isEnabled && !item("Redo").isEnabled && !item("Cancel processing").isEnabled);
+            int undoCount = 0, redoCount = 0, discardCount = 0, exportCount = 0, cancelCount = 0, reverseCount = 0;
+            layout.onUndoRequested = [&] { ++undoCount; };
+            layout.onRedoRequested = [&] { ++redoCount; };
+            layout.onDiscardRequested = [&] { ++discardCount; };
+            layout.onExportRequested = [&] { ++exportCount; };
+            layout.onCancelEditRequested = [&] { ++cancelCount; };
+            layout.onReverseRequested = [&] { ++reverseCount; };
+            const auto invoke = [&](const juce::String& caption) { model.menuItemSelected(item(caption).itemID, 0); };
+            invoke("Undo");
+            expectEquals(undoCount, 0, "Disabled menu items must not route commands");
+            edit.canUndo = true;
+            edit.canRedo = true;
+            edit.hasEdits = edit.needsExport = true;
+            layout.updateEditing(edit);
+            expect(layout.getSamples().isEnabled(), "Unexported edits must not block choosing another sample");
+            expect(item("Undo").isEnabled && view->isEnabled());
+            invoke("Undo");
+            invoke("Redo");
+            invoke("Discard edits...");
+            invoke("Export WAV...");
+            invoke("Reverse");
+            expectEquals(undoCount, 1);
+            expectEquals(redoCount, 1);
+            expectEquals(discardCount, 1);
+            expectEquals(exportCount, 1);
+            expectEquals(reverseCount, 1);
+            edit.state = EditSession::State::error;
+            edit.auditionFile = juce::File::getCurrentWorkingDirectory().getChildFile("working.wav");
+            layout.updateEditing(edit);
+            expect(item("Gain...").isEnabled && item("Undo").isEnabled && item("Export WAV...").isEnabled,
+                   "A recoverable edit/export error must not trap unexported work");
+            expect(item("Normalise...").isEnabled && item("Reverse").isEnabled);
+            expect(item("Fade in...").isEnabled && item("Fade out...").isEnabled);
+            edit.state = EditSession::State::busy;
+            layout.updateEditing(edit);
+            expect(!item("Gain...").isEnabled && !item("Export WAV...").isEnabled && !view->isEnabled());
+            expect(!item("Normalise...").isEnabled && !item("Reverse").isEnabled);
+            expect(!item("Fade in...").isEnabled && !item("Fade out...").isEnabled);
+            expect(item("Cancel processing").isEnabled);
+            expect(layout.getSamples().isEnabled(), "Browsing must be able to cancel in-flight sample work");
+            auto* open = findComponent<juce::TextButton>(layout, "Open...");
+            expect(open != nullptr && open->isEnabled(), "Folder navigation must remain available");
+            invoke("Undo");
+            invoke("Export WAV...");
+            invoke("Cancel processing");
+            invoke("Reverse");
+            invoke("Fade in...");
+            invoke("Fade out...");
+            expect(juce::Component::getCurrentlyModalComponent() == nullptr,
+                   "Disabled fades must not open a dialog");
+            expectEquals(undoCount, 1);
+            expectEquals(exportCount, 1);
+            expectEquals(cancelCount, 1);
+            expectEquals(reverseCount, 1, "A disabled Reverse command must not be dispatched");
+            edit.state = EditSession::State::ready;
+            edit.needsExport = false;
+            layout.updateEditing(edit);
+            expect(layout.getSamples().isEnabled());
+            expect(item("Undo").isEnabled, "Export must not remove access to edit history");
+            edit.state = EditSession::State::loading;
+            layout.updateEditing(edit);
+            expect(!item("Fade in...").isEnabled && !item("Fade out...").isEnabled);
+            expect(layout.getSamples().isEnabled(), "Header loading must not prevent rapid sample browsing");
+        }
+
+        beginTest("Gain and normalise dialogs confirm edits, keep separate levels and reject changed targets");
+        {
+            DesktopLayout layout;
+            auto* bar = findComponent<juce::MenuBarComponent>(layout);
+            expect(bar != nullptr && bar->getModel() != nullptr);
+            if (!bar || !bar->getModel())
+                return;
+            EditSession::Snapshot edit;
+            edit.state = EditSession::State::ready;
+            layout.updateEditing(edit);
+            const auto menu = bar->getModel()->getMenuForIndex(0, "Sample");
+            int gainID = 0, normaliseID = 0;
+            for (juce::PopupMenu::MenuItemIterator it(menu); it.next();)
+                if (it.getItem().text == "Gain...")
+                    gainID = it.getItem().itemID;
+                else if (it.getItem().text == "Normalise...")
+                    normaliseID = it.getItem().itemID;
+            expect(gainID > 0 && normaliseID > 0);
+            if (gainID == 0 || normaliseID == 0)
+                return;
+            int gainCount = 0;
+            double decibels = 0.0;
+            layout.onGainRequested = [&](double db) { ++gainCount; decibels = db; };
+            const auto finish = [&](juce::AlertWindow& dialog, int result)
+            {
+                const juce::Component::SafePointer<juce::AlertWindow> safe(&dialog);
+                dialog.exitModalState(result);
+                const auto deadline = juce::Time::getMillisecondCounterHiRes() + 2000.0;
+                while (safe != nullptr && juce::Time::getMillisecondCounterHiRes() < deadline)
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil(5);
+                expect(safe == nullptr, "The level dialog must release its controls after dismissal");
+            };
+            for (const auto result : { 0, 1, 1 })
+            {
+                bar->getModel()->menuItemSelected(gainID, 0);
+                auto* dialog = dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent());
+                expect(dialog != nullptr);
+                if (!dialog)
+                    return;
+                expectEquals(dialog->getDescription().trim(), dialog->getName() + ".",
+                             "Gain needs controls, not a block of help text");
+                auto* slider = findComponent<juce::Slider>(*dialog, "Edit gain");
+                expect(slider != nullptr);
+                if (!slider)
+                    return;
+                if (result == 0)
+                {
+                    const auto luminance = [](juce::Colour colour)
+                    {
+                        const auto linear = [](double value)
+                        {
+                            return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+                        };
+                        return 0.2126 * linear(colour.getFloatRed()) + 0.7152 * linear(colour.getFloatGreen())
+                            + 0.0722 * linear(colour.getFloatBlue());
+                    };
+                    for (const auto value : { -24.1, 12.0 })
+                    {
+                        slider->setValue(value, juce::dontSendNotification);
+                        const auto snapshot = slider->createComponentSnapshot(slider->getLocalBounds());
+                        for (const auto background : { juce::Colour(0xff263238), juce::Colours::white })
+                        {
+                            juce::Image rendered(juce::Image::RGB, slider->getWidth(), slider->getHeight(), true);
+                            {
+                                juce::Graphics graphics(rendered);
+                                graphics.fillAll(background);
+                                graphics.drawImageAt(snapshot, 0, 0);
+                            }
+                            const auto x = static_cast<int>(std::round(slider->getPositionOfValue(20.0)));
+                            const auto track = rendered.getPixelAt(x, slider->getHeight() / 2);
+                            const auto first = luminance(track);
+                            const auto second = luminance(background);
+                            const auto contrast = (std::max(first, second) + 0.05) / (std::min(first, second) + 0.05);
+                            expect(contrast >= 3.0, "The unfilled positive gain track must have at least 3:1 "
+                                                   "contrast against both light and dark backgrounds; got "
+                                                   + juce::String(contrast, 2) + " at x=" + juce::String(x)
+                                                   + ", colour " + track.toDisplayString(false)
+                                                   + " against " + background.toDisplayString(false));
+                        }
+                    }
+                }
+                slider->setValue(-6.0, juce::dontSendNotification);
+                if (gainCount == 1)
+                {
+                    AudioPreview::Snapshot preview;
+                    preview.region = { 100, 200 };
+                    layout.updatePreview(preview);
+                }
+                finish(*dialog, result);
+                expectEquals(gainCount, result == 0 ? 0 : 1);
+            }
+            expectEquals(decibels, -6.0);
+
+            int normaliseCount = 0;
+            double targetDecibels = 0.0;
+            layout.onNormaliseRequested = [&](double db) { ++normaliseCount; targetDecibels = db; };
+            for (int action = 0; action < 3; ++action)
+            {
+                bar->getModel()->menuItemSelected(normaliseID, 0);
+                auto* dialog = dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent());
+                expect(dialog != nullptr);
+                if (!dialog)
+                    return;
+                expectEquals(dialog->getDescription().trim(), dialog->getName() + ".",
+                             "Normalise must keep the same compact dialog layout");
+                auto* slider = findComponent<juce::Slider>(*dialog, "Normalise target");
+                expect(slider != nullptr);
+                if (!slider)
+                    return;
+                if (action == 0)
+                    slider->setValue(-12.0, juce::dontSendNotification);
+                else if (action == 2)
+                    slider->setValue(-3.0, juce::dontSendNotification);
+                finish(*dialog, action == 0 ? 0 : 1);
+                expectEquals(normaliseCount, action);
+                if (action > 0)
+                    expectEquals(targetDecibels, action == 1 ? -1.0 : -3.0,
+                                 "Cancel must not remember its level; Apply routes the chosen dBFS target");
+                expectEquals(gainCount, 1, "Normalisation must not dispatch manual gain");
+            }
+            bar->getModel()->menuItemSelected(gainID, 0);
+            auto* gainDialog = dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent());
+            expect(gainDialog != nullptr);
+            if (!gainDialog)
+                return;
+            finish(*gainDialog, 1);
+            expectEquals(gainCount, 2);
+            expectEquals(decibels, -6.0, "Normalising must not replace the remembered gain level");
+        }
+
+        beginTest("Fade dialogs route explicit shapes and directions, remember Apply only and reject changed targets");
+        {
+            DesktopLayout layout;
+            layout.setSize(720, 480);
+            auto* bar = findComponent<juce::MenuBarComponent>(layout);
+            expect(bar != nullptr && bar->getModel() != nullptr);
+            if (!bar || !bar->getModel())
+                return;
+            EditSession::Snapshot edit;
+            edit.state = EditSession::State::ready;
+            edit.source = juce::File::getCurrentWorkingDirectory().getChildFile("fade.wav");
+            layout.updateEditing(edit);
+            const auto menu = bar->getModel()->getMenuForIndex(0, "Sample");
+            int inID = 0, outID = 0, gainID = 0;
+            for (juce::PopupMenu::MenuItemIterator it(menu); it.next();)
+            {
+                if (it.getItem().text == "Fade in...")
+                    inID = it.getItem().itemID;
+                else if (it.getItem().text == "Fade out...")
+                    outID = it.getItem().itemID;
+                else if (it.getItem().text == "Gain...")
+                    gainID = it.getItem().itemID;
+            }
+            expect(inID > 0 && outID > 0 && gainID > 0);
+            if (inID == 0 || outID == 0 || gainID == 0)
+                return;
+            int fadeCount = 0, levelCount = 0;
+            auto direction = EditSession::FadeDirection::in;
+            auto shape = EditSession::FadeShape::linear;
+            layout.onFadeRequested = [&](EditSession::FadeDirection chosenDirection, EditSession::FadeShape chosenShape)
+            {
+                ++fadeCount;
+                direction = chosenDirection;
+                shape = chosenShape;
+            };
+            layout.onGainRequested = [&](double) { ++levelCount; };
+            layout.onNormaliseRequested = [&](double) { ++levelCount; };
+            const auto finish = [&](juce::AlertWindow& dialog, int result)
+            {
+                const juce::Component::SafePointer<juce::AlertWindow> safe(&dialog);
+                dialog.exitModalState(result);
+                const auto deadline = juce::Time::getMillisecondCounterHiRes() + 2000.0;
+                while (safe != nullptr && juce::Time::getMillisecondCounterHiRes() < deadline)
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil(5);
+                expect(safe == nullptr, "Dismissed fade dialogs must release their controls");
+            };
+            for (int action = 0; action < 4; ++action)
+            {
+                const bool fadeIn = action % 2 == 0;
+                bar->getModel()->menuItemSelected(fadeIn ? inID : outID, 0);
+                auto* dialog = dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent());
+                expect(dialog != nullptr);
+                if (!dialog)
+                    return;
+                expectEquals(dialog->getName(), juce::String(fadeIn ? "Fade in" : "Fade out"));
+                expectEquals(dialog->getDescription().trim(), dialog->getName() + ".",
+                             "Fades need a compact selector, not a help-text block");
+                auto* selector = findComponent<juce::ComboBox>(*dialog, "Fade shape");
+                expect(selector != nullptr && findComponent<juce::Slider>(*dialog) == nullptr);
+                if (!selector)
+                    return;
+                expect(selector->getParentComponent()->getLocalBounds().contains(selector->getBounds()));
+                expectEquals(selector->getText(), juce::String(action < 3 ? "Linear" : "Equal-power"),
+                             "Cancel must not remember its choice; Apply shares the shape between directions");
+                bar->getModel()->menuItemSelected(gainID, 0);
+                expect(juce::Component::getCurrentlyModalComponent() == dialog,
+                       "Only one edit dialog may be open");
+                if (action == 0 || action == 2)
+                    selector->setSelectedItemIndex(1, juce::dontSendNotification);
+                finish(*dialog, action == 0 ? 0 : 1);
+                expectEquals(fadeCount, action);
+                if (action > 0)
+                {
+                    expect(direction == (fadeIn ? EditSession::FadeDirection::in : EditSession::FadeDirection::out));
+                    expect(shape == (action == 1 ? EditSession::FadeShape::linear : EditSession::FadeShape::equalPower));
+                }
+            }
+            for (int change = 0; change < 3; ++change)
+            {
+                bar->getModel()->menuItemSelected(inID, 0);
+                auto* dialog = dynamic_cast<juce::AlertWindow*>(juce::Component::getCurrentlyModalComponent());
+                expect(dialog != nullptr);
+                if (!dialog)
+                    return;
+                auto* selector = findComponent<juce::ComboBox>(*dialog, "Fade shape");
+                expect(selector != nullptr);
+                if (!selector)
+                    return;
+                expectEquals(selector->getText(), juce::String("Equal-power"));
+                selector->setSelectedItemIndex(0, juce::dontSendNotification);
+                if (change == 0)
+                    edit.source = edit.source.getSiblingFile("other.wav");
+                else if (change == 1)
+                {
+                    AudioPreview::Snapshot preview;
+                    preview.region = { 100, 200 };
+                    layout.updatePreview(preview);
+                }
+                else
+                    edit.state = EditSession::State::busy;
+                layout.updateEditing(edit);
+                finish(*dialog, 1);
+                expectEquals(fadeCount, 3, "Changed sample, selection or processing state must reject Apply");
+                bool visibleError = false;
+                for (auto* child : layout.getChildren())
+                    if (auto* label = dynamic_cast<juce::Label*>(child))
+                        visibleError = visibleError || label->getText().contains("Reopen Fade in");
+                expect(visibleError, "Rejected fades must show a useful status message");
+                edit.state = EditSession::State::ready;
+                layout.updateEditing(edit);
+            }
+            expectEquals(levelCount, 0, "Fade dialogs must not dispatch gain or normalisation");
         }
 
         beginTest("The waveform view menu switches modes without changing playback or selection");
